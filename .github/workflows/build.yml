@@ -1,0 +1,54 @@
+---
+name: Build magShorts
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build device and simulator apps
+        run: |
+          xcodebuild -version
+          for platform in 'iOS' 'iOS Simulator'; do
+            xcodebuild -quiet -project MagShorts.xcodeproj -scheme MagShorts -configuration Release \
+              -destination "generic/platform=$platform" -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          done
+      - name: Package apps
+        run: |
+          mkdir -p dist/Payload
+          cp -R build/Build/Products/Release-iphoneos/MagShorts.app dist/Payload/
+          cd dist
+          ditto -ck --keepParent Payload MagShorts.ipa
+          ditto -ck --keepParent ../build/Build/Products/Release-iphonesimulator/MagShorts.app MagShorts-simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MagShorts
+          path: |
+            dist/MagShorts.ipa
+            dist/MagShorts-simulator.zip
+      - name: Launch on iPhone and iPad
+        run: |
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          for model in iPhone iPad; do
+            udid=$(jq -er --arg model "$model" '[.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[] | select(.name | startswith($model))][0].udid' "$RUNNER_TEMP/devices.json")
+            xcrun simctl boot "$udid"
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl install "$udid" build/Build/Products/Release-iphonesimulator/MagShorts.app
+            xcrun simctl launch "$udid" online.m1xxos.magshorts.reader
+            sleep 4
+            xcrun simctl spawn "$udid" launchctl list | grep -E '^[0-9]+[[:space:]].*online\.m1xxos\.magshorts\.reader'
+            xcrun simctl io "$udid" screenshot "dist/$model.png"
+            xcrun simctl shutdown "$udid"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Screenshots
+          path: dist/*.png
