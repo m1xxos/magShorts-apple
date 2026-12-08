@@ -110,9 +110,11 @@ private struct FolderPress: ButtonStyle {
 }
 
 private struct FolderArt: View {
+    @Environment(Server.self) private var server
+    @State private var olderServerImages: [String] = []
     let folder: Folder
     var body: some View {
-        let covers = Array((folder.preview_images ?? []).prefix(3))
+        let covers = Array((folder.preview_images ?? olderServerImages).prefix(3))
         ZStack {
             if covers.isEmpty {
                 RoundedRectangle(cornerRadius: 16).fill(.blue.opacity(0.13))
@@ -126,7 +128,18 @@ private struct FolderArt: View {
                         .offset(x: CGFloat(i) * 6, y: CGFloat(-i) * 3)
                 }.padding(12)
             }
-        }.accessibilityHidden(true)
+        }
+        .accessibilityHidden(true)
+        .task(id: folder.id) {
+            guard folder.preview_images == nil, folder.feed_count > 0 else { return }
+            let query = ["folder": String(folder.id), "limit": "40"]
+            guard let articles: [Story] = try? await server.request("articles", query: query),
+                  !Task.isCancelled else { return }
+            var seen = Set<String>()
+            olderServerImages = Array(articles.compactMap(\.image_url).filter {
+                !$0.isEmpty && seen.insert($0).inserted
+            }.prefix(3))
+        }
     }
 }
 
