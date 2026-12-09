@@ -40,7 +40,9 @@ struct Reader: View {
                                 selectionRequest: selectionRequest,
                                 onSelectedQuote: startNote,
                                 speechRequest: speechRequest,
-                                onSpeechText: speech.start)
+                                onSpeechText: speech.start,
+                                initialProgress: server.progress(for: story),
+                                onProgress: { server.setProgress($0, for: story) })
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if speech.active { miniPlayer }
                     }
@@ -337,6 +339,8 @@ private struct ArticleHTML: UIViewRepresentable {
     let onSelectedQuote: (String?) -> Void
     let speechRequest: UUID?
     let onSpeechText: (String?) -> Void
+    let initialProgress: Double
+    let onProgress: (Double) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -353,6 +357,8 @@ private struct ArticleHTML: UIViewRepresentable {
         var onSelectedQuote: ((String?) -> Void)?
         var speechRequest: UUID?
         var onSpeechText: ((String?) -> Void)?
+        var initialProgress: Double = 0
+        var onProgress: ((Double) -> Void)?
         private var appliedHighlights: [String]?
         private var consumedSelection: UUID?
         private var consumedSpeech: UUID?
@@ -366,6 +372,24 @@ private struct ArticleHTML: UIViewRepresentable {
             appliedSerif = nil
             appliedHighlights = nil
             applySettings(to: webView)
+            let scroll = webView.scrollView
+            let distance = scrollDistance(in: scroll)
+            if initialProgress > 0, distance > 0 {
+                let offset = distance * CGFloat(initialProgress) - scroll.adjustedContentInset.top
+                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: offset), animated: false)
+            }
+        }
+
+        func saveProgress(from scroll: UIScrollView) {
+            guard ready else { return }
+            let distance = scrollDistance(in: scroll)
+            guard distance > 0 else { return }
+            let position = (scroll.contentOffset.y + scroll.adjustedContentInset.top) / distance
+            onProgress?(Double(position))
+        }
+
+        private func scrollDistance(in scroll: UIScrollView) -> CGFloat {
+            scroll.contentSize.height + scroll.adjustedContentInset.top + scroll.adjustedContentInset.bottom - scroll.bounds.height
         }
 
         func applySettings(to webView: WKWebView) {
@@ -536,6 +560,8 @@ private struct ArticleHTML: UIViewRepresentable {
         coordinator.onSelectedQuote = onSelectedQuote
         coordinator.speechRequest = speechRequest
         coordinator.onSpeechText = onSpeechText
+        coordinator.initialProgress = initialProgress
+        coordinator.onProgress = onProgress
         guard coordinator.document != document else {
             coordinator.applySettings(to: view)
             return
@@ -571,6 +597,7 @@ private struct ArticleHTML: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.saveProgress(from: view.scrollView)
         coordinator.task?.cancel()
         view.stopLoading()
     }

@@ -227,6 +227,16 @@ private struct Saved: View {
                     Button { selected = story } label: { StoryRow(story: story) }.buttonStyle(.plain)
                     SaveButton(story: story).labelStyle(.iconOnly).buttonStyle(.glass)
                 }
+                let progress = server.progress(for: story)
+                if progress >= 0.02 {
+                    Button { selected = story } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Продолжить · \(progress, format: .percent.precision(.fractionLength(0)))")
+                                .font(.caption.weight(.semibold))
+                            ProgressView(value: progress)
+                        }
+                    }.buttonStyle(.plain).foregroundStyle(EditorialPalette.clay)
+                }
             }
         }
     }

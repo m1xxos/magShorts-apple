@@ -90,6 +90,7 @@ final class Server {
     var saved: [Story] = []
     var pending = Set<String>()
     var notice: String?
+    private var readingProgress = UserDefaults.standard.dictionary(forKey: "readingProgress") as? [String: Double] ?? [:]
     private var epoch = UUID()
     private var savedRevision = 0
     private let session = URLSession(configuration: .default, delegate: RedirectPolicy(), delegateQueue: nil)
@@ -198,5 +199,19 @@ final class Server {
     func event(_ action: String, story: Story) async {
         let body = ["action": action, "link": story.link, "title": story.title]
         let _: Ack? = try? await request("events", method: "POST", data: JSONEncoder().encode(body))
+    }
+
+    func progress(for story: Story) -> Double {
+        readingProgress[progressKey(for: story)] ?? 0
+    }
+
+    func setProgress(_ value: Double, for story: Story) {
+        guard account != nil, value.isFinite else { return }
+        readingProgress[progressKey(for: story)] = min(1, max(0, value))
+        UserDefaults.standard.set(readingProgress, forKey: "readingProgress")
+    }
+
+    private func progressKey(for story: Story) -> String {
+        [origin?.absoluteString ?? "", account?.username ?? "", story.link].joined(separator: "\n")
     }
 }
