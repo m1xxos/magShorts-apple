@@ -44,37 +44,7 @@ struct Library: View {
 
     var body: some View {
         NavigationSplitView(preferredCompactColumn: $compact) {
-            List(selection: $shelf) {
-                Label("Библиотека", systemImage: "books.vertical").tag(Shelf.library)
-                Label("Для вас", systemImage: "sparkles").tag(Shelf.forYou)
-                Label("Все публикации", systemImage: "newspaper").tag(Shelf.all)
-                Section("Папки") {
-                    ForEach(folders) { folder in Label(folder.name, systemImage: "folder").tag(Shelf.folder(folder)) }
-                }
-                Section("Источники") {
-                    ForEach(feeds) { feed in Label(feed.title, systemImage: "dot.radiowaves.left.and.right").tag(Shelf.feed(feed)) }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background {
-                EditorialPalette.inset.overlay(alignment: .top) {
-                    LinearGradient(colors: [EditorialPalette.clay.opacity(0.10), .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 224, max: 272)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    (Text("mag") + Text("Shorts").foregroundColor(EditorialPalette.clay))
-                        .font(.headline.weight(.heavy))
-                        .accessibilityLabel("magShorts")
-                }
-                Menu {
-                    Button("Выйти", systemImage: "rectangle.portrait.and.arrow.right") {
-                        Task { do { try await server.logout() } catch { server.notice = error.localizedDescription } }
-                    }
-                } label: { Label("Учётная запись", systemImage: "person.crop.circle") }
-            }
+            sidebar
         } detail: {
             NavigationStack(path: $path) {
                 page(shelf ?? .library)
@@ -88,6 +58,54 @@ struct Library: View {
         .tint(EditorialPalette.clay)
         .onChange(of: shelf) { _, _ in path = []; compact = .detail }
         .task { await loadIndex() }
+    }
+
+    private var sidebar: some View {
+        List(selection: $shelf) { sidebarRows }
+            .scrollContentBackground(.hidden)
+            .background {
+                LinearGradient(colors: [EditorialPalette.clay.opacity(0.10), EditorialPalette.inset],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 224, max: 272)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 0) {
+                        Text("mag")
+                        Text("Shorts").foregroundStyle(EditorialPalette.clay)
+                    }
+                    .font(.headline.weight(.heavy))
+                    .accessibilityLabel("magShorts")
+                }
+                ToolbarItem(placement: .primaryAction) { accountMenu }
+            }
+    }
+
+    @ViewBuilder private var sidebarRows: some View {
+        Label("Библиотека", systemImage: "books.vertical").tag(Shelf.library)
+        Label("Для вас", systemImage: "sparkles").tag(Shelf.forYou)
+        Label("Все публикации", systemImage: "newspaper").tag(Shelf.all)
+        Section("Папки") {
+            ForEach(folders) { folder in
+                Label(folder.name, systemImage: "folder").tag(Shelf.folder(folder))
+            }
+        }
+        Section("Источники") {
+            ForEach(feeds) { feed in
+                Label(feed.title, systemImage: "dot.radiowaves.left.and.right").tag(Shelf.feed(feed))
+            }
+        }
+    }
+
+    private var accountMenu: some View {
+        Menu {
+            Button("Выйти", systemImage: "rectangle.portrait.and.arrow.right") {
+                Task {
+                    do { try await server.logout() }
+                    catch { server.notice = error.localizedDescription }
+                }
+            }
+        } label: { Label("Учётная запись", systemImage: "person.crop.circle") }
     }
 
     private func page(_ target: Shelf) -> some View {
