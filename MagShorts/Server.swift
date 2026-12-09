@@ -32,12 +32,16 @@ struct Folder: Decodable, Identifiable, Hashable {
     let name: String
     let feed_count: Int
     let preview_images: [String]?
+    let include_in_main: Int?
+    let include_in_digest: Int?
 }
 
 struct Feed: Decodable, Identifiable, Hashable {
     let id: Int
     let title: String
     let folder_id: Int?
+    let enabled: Int?
+    let failures: Int?
 }
 
 struct Ranked: Decodable { let articles: [Story] }
@@ -120,7 +124,8 @@ final class Server {
             throw ServerError(message: path == "auth/login" ? "Проверьте логин и пароль." : "Войдите снова.")
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw ServerError(message: "Сервер вернул ошибку \(http.statusCode).")
+            let detail = try? JSONDecoder().decode([String: String].self, from: bytes)["error"]
+            throw ServerError(message: detail ?? "Сервер вернул ошибку \(http.statusCode).")
         }
         return try JSONDecoder().decode(T.self, from: bytes)
     }
@@ -136,9 +141,10 @@ final class Server {
         } }
     }
 
-    func login(_ username: String, _ password: String) async throws {
+    func login(_ username: String, _ password: String, register: Bool = false) async throws {
         let data = try JSONEncoder().encode(["username": username, "password": password])
-        let user: Account = try await request("auth/login", method: "POST", data: data)
+        let endpoint = register ? "auth/register" : "auth/login"
+        let user: Account = try await request(endpoint, method: "POST", data: data)
         UserDefaults.standard.set(address, forKey: "server")
         account = user
     }

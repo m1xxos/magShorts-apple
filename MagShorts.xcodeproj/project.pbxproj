@@ -4,6 +4,26 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		C0C3BDE9494C480CF03C2523 /* Manage.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Manage.swift;
+			sourceTree = "<group>";
+		};
+		690E847FE61EA1CDEADE986E /* Build Manage.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = C0C3BDE9494C480CF03C2523 /* Manage.swift */;
+		};
+		79517DF863849BD08322454D /* Explore.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Explore.swift;
+			sourceTree = "<group>";
+		};
+		979DEBFB7D7770EBC27986D4 /* Build Explore.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 79517DF863849BD08322454D /* Explore.swift */;
+		};
 		452DD7801481B6DCBE203458 /* Library.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -82,6 +102,8 @@
 		0C1C6BB7DB8B7EE55E3B6E0A /* MagShorts */ = {
 			isa = PBXGroup;
 			children = (
+				79517DF863849BD08322454D /* Explore.swift */,
+				C0C3BDE9494C480CF03C2523 /* Manage.swift */,
 				452DD7801481B6DCBE203458 /* Library.swift */,
 				6F9EE4A54ECEE67473E15AD5 /* MagShortsApp.swift */,
 				2CC3E5BE5CEAF7E34AE367EE /* Reader.swift */,
@@ -104,6 +126,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				979DEBFB7D7770EBC27986D4 /* Build Explore.swift */,
+				690E847FE61EA1CDEADE986E /* Build Manage.swift */,
 				95718274D7C6A71A771B0607 /* Build Library.swift */,
 				C509579860A2E12854D35C50 /* Build MagShortsApp.swift */,
 				2B288D5E1FC1CA9BC5FB6903 /* Build Reader.swift */,

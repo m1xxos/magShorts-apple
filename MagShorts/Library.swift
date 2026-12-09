@@ -40,6 +40,7 @@ struct Library: View {
     @State private var path: [Shelf] = []
     @State private var compact: NavigationSplitViewColumn = .detail
     @State private var issue: String?
+    @State private var section: AppSection?
     @Namespace private var transition
 
     var body: some View {
@@ -56,6 +57,7 @@ struct Library: View {
             }
         }
         .tint(EditorialPalette.clay)
+        .sheet(item: $section, onDismiss: { Task { await loadIndex() } }) { SectionScreen(section: $0) }
         .onChange(of: shelf) { _, _ in path = []; compact = .detail }
         .task { await loadIndex() }
     }
@@ -82,6 +84,12 @@ struct Library: View {
     }
 
     @ViewBuilder private var sidebarRows: some View {
+        Section {
+            ForEach(AppSection.allCases) { entry in
+                Button { section = entry } label: { Label(entry.title, systemImage: entry.icon) }
+                    .buttonStyle(.plain)
+            }
+        }
         Label("Библиотека", systemImage: "books.vertical").tag(Shelf.library)
         Label("Для вас", systemImage: "sparkles").tag(Shelf.forYou)
         Label("Все публикации", systemImage: "newspaper").tag(Shelf.all)
@@ -109,7 +117,7 @@ struct Library: View {
     }
 
     private func page(_ target: Shelf) -> some View {
-        StoryList(shelf: target) {
+        StoryList(shelf: target, openSection: { section = $0 }) {
             if target == .library {
                 if let issue { Failure(message: issue) { Task { await loadIndex() } } }
                 if !folders.isEmpty {
@@ -270,6 +278,7 @@ private struct LibraryStoryCard: View {
 private struct StoryList<Header: View>: View {
     @Environment(Server.self) private var server
     let shelf: Shelf
+    let openSection: (AppSection) -> Void
     @ViewBuilder let header: () -> Header
     @State private var stories: [Story] = []
     @State private var offset = 0
@@ -283,6 +292,7 @@ private struct StoryList<Header: View>: View {
     @State private var searchIssue: String?
     @AppStorage("library.density") private var density: StoryDensity = .cards
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.horizontalSizeClass) private var widthClass
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
@@ -321,6 +331,15 @@ private struct StoryList<Header: View>: View {
                     }
                 } label: { Label(density.label, systemImage: density.icon) }
                 .accessibilityLabel("Вид ленты")
+            }
+            if widthClass == .compact {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu("Разделы", systemImage: "ellipsis") {
+                        ForEach(AppSection.allCases) { entry in
+                            Button(entry.title, systemImage: entry.icon) { openSection(entry) }
+                        }
+                    }
+                }
             }
         }
         .sheet(item: $selected) { Reader(story: $0) }
