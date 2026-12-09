@@ -41,7 +41,24 @@ struct Feed: Decodable, Identifiable, Hashable {
 }
 
 struct Ranked: Decodable { let articles: [Story] }
-struct BodyText: Decodable { let html: String?; let status: String }
+struct ArticleHeading: Decodable, Identifiable {
+    let id: String
+    let text: String
+    let level: Int
+}
+
+struct BodyText: Decodable {
+    let html: String?
+    let status: String
+    let headings: [ArticleHeading]?
+    let reading_minutes: Int?
+}
+struct ArticleHighlight: Codable, Identifiable {
+    let id: Int
+    let quote: String
+    let note: String?
+    let orphaned: Bool?
+}
 struct Account: Decodable { let username: String }
 struct Ack: Decodable { }
 

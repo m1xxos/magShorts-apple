@@ -1,5 +1,22 @@
 import SwiftUI
 
+enum EditorialPalette {
+    static let paper = adaptive(0xfaf9f5, 0x1c1b19)
+    static let card = adaptive(0xffffff, 0x242320)
+    static let inset = adaptive(0xf2f0e9, 0x302d28)
+    static let line = adaptive(0xe8e5dc, 0x433f37)
+    static let clay = adaptive(0xc96442, 0xeea48b)
+
+    private static func adaptive(_ light: Int, _ dark: Int) -> Color {
+        Color(uiColor: UIColor { traits in
+            let hex = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((hex >> 16) & 255) / 255,
+                           green: CGFloat((hex >> 8) & 255) / 255,
+                           blue: CGFloat(hex & 255) / 255, alpha: 1)
+        })
+    }
+}
+
 private enum Shelf: Hashable {
     case library, all, forYou, folder(Folder), feed(Feed)
 
@@ -38,8 +55,20 @@ struct Library: View {
                     ForEach(feeds) { feed in Label(feed.title, systemImage: "dot.radiowaves.left.and.right").tag(Shelf.feed(feed)) }
                 }
             }
-            .navigationTitle("magShorts")
+            .scrollContentBackground(.hidden)
+            .background {
+                EditorialPalette.inset.overlay(alignment: .top) {
+                    LinearGradient(colors: [EditorialPalette.clay.opacity(0.10), .clear],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 224, max: 272)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    (Text("mag") + Text("Shorts").foregroundColor(EditorialPalette.clay))
+                        .font(.headline.weight(.heavy))
+                        .accessibilityLabel("magShorts")
+                }
                 Menu {
                     Button("Выйти", systemImage: "rectangle.portrait.and.arrow.right") {
                         Task { do { try await server.logout() } catch { server.notice = error.localizedDescription } }
@@ -56,6 +85,7 @@ struct Library: View {
                     }
             }
         }
+        .tint(EditorialPalette.clay)
         .onChange(of: shelf) { _, _ in path = []; compact = .detail }
         .task { await loadIndex() }
     }
@@ -65,14 +95,10 @@ struct Library: View {
             if target == .library {
                 if let issue { Failure(message: issue) { Task { await loadIndex() } } }
                 if !folders.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 146), spacing: 16)], spacing: 20) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 252), spacing: 16)], spacing: 14) {
                         ForEach(folders) { folder in
                             NavigationLink(value: Shelf.folder(folder)) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    FolderArt(folder: folder).frame(height: 110)
-                                    Text(folder.name).font(.headline)
-                                    Text("Источников: \(folder.feed_count)").font(.caption).foregroundStyle(.secondary)
-                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                FolderTile(folder: folder)
                             }
                             .buttonStyle(FolderPress())
                             .matchedTransitionSource(id: folder.id, in: transition)
@@ -81,7 +107,8 @@ struct Library: View {
                 }
                 Text("Последние статьи").font(.title2.bold())
             } else if case let .folder(folder) = target {
-                FolderArt(folder: folder).frame(width: 170, height: 110)
+                FolderTile(folder: folder).frame(maxWidth: 430, alignment: .leading)
+                Text("Последние статьи").font(.title2.bold())
             }
         }
         .id(target)
@@ -109,6 +136,31 @@ private struct FolderPress: ButtonStyle {
     }
 }
 
+private struct FolderTile: View {
+    let folder: Folder
+
+    var body: some View {
+        VStack(spacing: 10) {
+            FolderArt(folder: folder).frame(height: 120)
+            ViewThatFits(in: .horizontal) {
+                HStack { name; Spacer(); count }
+                VStack(alignment: .leading, spacing: 3) { name; count }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(16)
+        .background(EditorialPalette.inset.gradient, in: .rect(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(EditorialPalette.line) }
+        .contentShape(.rect(cornerRadius: 18))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var name: some View { Text(folder.name).font(.headline) }
+    private var count: some View {
+        Text("Источников: \(folder.feed_count)").font(.caption).foregroundStyle(.secondary)
+    }
+}
+
 private struct FolderArt: View {
     @Environment(Server.self) private var server
     @State private var olderServerImages: [String] = []
@@ -117,16 +169,22 @@ private struct FolderArt: View {
         let covers = Array((folder.preview_images ?? olderServerImages).prefix(3))
         ZStack {
             if covers.isEmpty {
-                RoundedRectangle(cornerRadius: 16).fill(.blue.opacity(0.13))
-                Image(systemName: "folder.fill").font(.largeTitle).foregroundStyle(.blue)
+                Image(systemName: "folder.fill").font(.largeTitle).foregroundStyle(EditorialPalette.clay)
             } else {
-                ForEach(Array(covers.indices.reversed()), id: \.self) { i in
-                    Artwork(address: covers[i])
-                        .clipShape(.rect(cornerRadius: 10))
-                        .overlay { RoundedRectangle(cornerRadius: 10).stroke(.background, lineWidth: 2) }
-                        .rotationEffect(.degrees(Double(i) * 4))
-                        .offset(x: CGFloat(i) * 6, y: CGFloat(-i) * 3)
-                }.padding(12)
+                GeometryReader { geometry in
+                    let width = min(170, geometry.size.width * 0.62)
+                    ZStack {
+                        ForEach(Array(covers.indices.reversed()), id: \.self) { i in
+                            Artwork(address: covers[i])
+                                .frame(width: width, height: width * 0.55)
+                                .clipShape(.rect(cornerRadius: 10))
+                                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.white, lineWidth: 2) }
+                                .shadow(color: .black.opacity(0.18), radius: 5, y: 4)
+                                .rotationEffect(.degrees([0, -11, 11][i]))
+                                .offset(x: width * [0, -0.24, 0.24][i], y: i == 0 ? -4 : 4)
+                        }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
         .accessibilityHidden(true)
@@ -143,6 +201,54 @@ private struct FolderArt: View {
     }
 }
 
+private enum StoryDensity: String, CaseIterable {
+    case cards, list, compact
+
+    var label: String {
+        switch self {
+        case .cards: "Карточки"
+        case .list: "Список"
+        case .compact: "Компактно"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .cards: "square.grid.2x2"
+        case .list: "list.bullet"
+        case .compact: "list.bullet.indent"
+        }
+    }
+}
+
+private struct LibraryStoryCard: View {
+    let story: Story
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if story.image_url != nil {
+                Color.clear.aspectRatio(2, contentMode: .fit)
+                    .overlay { Artwork(address: story.image_url) }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                if let source = story.feed_title {
+                    Text(source).font(.caption).foregroundStyle(.secondary)
+                }
+                Text(story.title)
+                    .font(.system(.headline, design: .serif))
+                    .fixedSize(horizontal: false, vertical: true)
+            }.padding(13)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .multilineTextAlignment(.leading)
+        .background(EditorialPalette.card)
+        .clipShape(.rect(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(EditorialPalette.line) }
+        .contentShape(.rect(cornerRadius: 14))
+    }
+}
+
 private struct StoryList<Header: View>: View {
     @Environment(Server.self) private var server
     let shelf: Shelf
@@ -153,27 +259,95 @@ private struct StoryList<Header: View>: View {
     @State private var loading = false
     @State private var issue: String?
     @State private var selected: Story?
+    @State private var search = ""
+    @State private var matches: [Story] = []
+    @State private var searching = false
+    @State private var searchIssue: String?
+    @AppStorage("library.density") private var density: StoryDensity = .cards
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 15) {
-                header()
-                ForEach(stories) { story in
-                    Button { selected = story } label: { StoryRow(story: story) }.buttonStyle(.plain)
-                    Divider()
+                if query.isEmpty {
+                    header()
+                    storyGrid(stories)
+                    if let issue { Failure(message: issue) { Task { await load(reset: false) } } }
+                    else if loading { ProgressView().frame(maxWidth: .infinity) }
+                    else if stories.isEmpty { ContentUnavailableView("Пока нет статей", systemImage: "newspaper") }
+                    else if more {
+                        Button("Загрузить ещё") { Task { await load(reset: false) } }.buttonStyle(.glass)
+                    }
+                } else if let searchIssue {
+                    Failure(message: searchIssue) { Task { await find(query) } }
+                } else if searching {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else if matches.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                } else {
+                    storyGrid(matches)
                 }
-                if let issue { Failure(message: issue) { Task { await load(reset: false) } } }
-                else if loading { ProgressView().frame(maxWidth: .infinity) }
-                else if stories.isEmpty { ContentUnavailableView("Пока нет статей", systemImage: "newspaper") }
-                else if more {
-                    Button("Загрузить ещё") { Task { await load(reset: false) } }.buttonStyle(.glass)
-                }
-            }.padding().frame(maxWidth: 920)
+            }.padding(20).frame(maxWidth: 1120)
         }
+        .background(EditorialPalette.paper)
         .navigationTitle(shelf.title)
+        .searchable(text: $search, prompt: "Поиск по заголовкам и тегам")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker("Вид", selection: $density) {
+                        ForEach(StoryDensity.allCases, id: \.self) { mode in
+                            Label(mode.label, systemImage: mode.icon).tag(mode)
+                        }
+                    }
+                } label: { Label(density.label, systemImage: density.icon) }
+                .accessibilityLabel("Вид ленты")
+            }
+        }
         .sheet(item: $selected) { Reader(story: $0) }
         .task { if stories.isEmpty { await load(reset: true) } }
+        .task(id: query) { await find(query) }
         .refreshable { await load(reset: true) }
+    }
+
+    @ViewBuilder private func storyGrid(_ articles: [Story]) -> some View {
+        if density == .cards && !textSize.isAccessibilitySize {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 13)], spacing: 13) {
+                ForEach(articles) { story in
+                    Button { selected = story } label: { LibraryStoryCard(story: story) }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                }
+            }
+        } else {
+            ForEach(articles) { story in
+                Button { selected = story } label: {
+                    if density == .compact {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(story.title).font(.headline)
+                            if let source = story.feed_title { Text(source).font(.caption).foregroundStyle(.secondary) }
+                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    } else { StoryRow(story: story) }
+                }.buttonStyle(.plain).multilineTextAlignment(.leading)
+                Divider()
+            }
+        }
+    }
+
+    private func find(_ term: String) async {
+        searchIssue = nil
+        matches = []
+        guard !term.isEmpty else { searching = false; return }
+        searching = true
+        defer { if query == term { searching = false } }
+        do {
+            try await Task.sleep(for: .milliseconds(260))
+            let rows: [Story] = try await server.request("search", query: ["q": term])
+            try Task.checkCancellation()
+            guard query == term else { return }
+            matches = rows
+        } catch { if !Task.isCancelled, query == term { searchIssue = error.localizedDescription } }
     }
 
     private func load(reset: Bool) async {

@@ -85,6 +85,7 @@ private struct Home: View {
                     Tab("Shorts", systemImage: "rectangle.stack", value: Area.shorts) { Shorts(active: area == .shorts) }
                     Tab("Сохранённое", systemImage: "bookmark", value: Area.saved) { Saved() }
                 }
+                .tint(EditorialPalette.clay)
             } else if let problem { Failure(message: problem) { Task { await refresh() } } }
             else { ProgressView() }
         }
@@ -132,8 +133,8 @@ struct Artwork: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                LinearGradient(colors: [Color(red: 0.30, green: 0.51, blue: 0.66),
-                                        Color(red: 0.09, green: 0.16, blue: 0.29)],
+                LinearGradient(colors: [EditorialPalette.clay,
+                                        Color(red: 0.22, green: 0.15, blue: 0.12)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                 Image(systemName: "text.book.closed").font(.title2).foregroundStyle(.white.opacity(0.65))
                 if let url = imageURL {
