@@ -6,7 +6,9 @@ import WebKit
 struct Reader: View {
     @Environment(Server.self) private var server
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let story: Story
+    var pushed = false
     @State private var content: BodyText?
     @State private var loading = true
     @State private var issue: String?
@@ -16,12 +18,14 @@ struct Reader: View {
     @State private var showingContents = false
     @State private var jump: ReaderJump?
     @State private var highlights: [ArticleHighlight] = []
-    @State private var selectionRequest: UUID?
+    @State private var selectedQuote: String?
+    @State private var clearSelectionRequest: UUID?
     @State private var showingHighlights = false
     @State private var queuedNote: NoteDraft?
     @State private var draft: NoteDraft?
     @State private var notePending = false
     @State private var noteError: String?
+    @State private var highlightRevision = 0
     @State private var speech = ArticleSpeech()
     @State private var speechRequest: UUID?
 
@@ -30,15 +34,24 @@ struct Reader: View {
         return url
     }
 
-    var body: some View {
-        NavigationStack {
+    @ViewBuilder var body: some View {
+        if pushed {
+            reader
+                .toolbar(.visible, for: .navigationBar)
+                .toolbar(.hidden, for: .tabBar)
+        } else {
+            NavigationStack { reader }.presentationSizing(.page)
+        }
+    }
+
+    private var reader: some View {
             VStack(spacing: 0) {
                 if let html = content?.html, !html.isEmpty, let origin = server.origin {
                     ArticleHTML(html: html, story: story, origin: origin,
                                 minutes: content?.reading_minutes, sizeStep: sizeStep, serif: serif, jump: jump,
                                 highlights: highlights.filter { $0.orphaned != true }.map(\.quote),
-                                selectionRequest: selectionRequest,
-                                onSelectedQuote: startNote,
+                                clearSelectionRequest: clearSelectionRequest,
+                                onSelectedQuote: selectionChanged,
                                 speechRequest: speechRequest,
                                 onSpeechText: speech.start,
                                 initialProgress: server.progress(for: story),
@@ -46,38 +59,43 @@ struct Reader: View {
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if speech.active { miniPlayer }
                     }
+                    .overlay(alignment: .bottomTrailing) { selectionActions }
                     if content?.status == "partial" { fallback }
-                } else if loading { ProgressView("Загружаем статью…").frame(maxHeight: .infinity) }
+                } else if loading { ProgressView("Loading article…").frame(maxHeight: .infinity) }
                 else {
                     ContentUnavailableView {
                         Label(story.title, systemImage: "doc.text")
-                    } description: { Text(issue ?? "Полный текст доступен у издателя.") } actions: { fallback }
+                    } description: {
+                        if let issue { Text(issue) }
+                        else { Text("You can open the full article at the publisher.") }
+                    } actions: { fallback }
                 }
             }
-            .navigationTitle(story.feed_title ?? "Статья")
+            .navigationTitle(story.feed_title ?? AppLanguage.text("Article"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Закрыть", systemImage: "xmark") { dismiss() }
+                if !pushed {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close", systemImage: "xmark") { dismiss() }
+                    }
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
                     if let headings = content?.headings, !headings.isEmpty {
-                        Button("Оглавление", systemImage: "list.bullet.indent") {
+                        Button("Contents", systemImage: "list.bullet.indent") {
                             showingContents = true
                         }
                         .popover(isPresented: $showingContents) { contents(headings) }
                     }
                     if content?.html?.isEmpty == false {
-                        Button("Оформление", systemImage: "textformat") { showingAppearance = true }
+                        Button("Appearance", systemImage: "textformat") { showingAppearance = true }
                             .popover(isPresented: $showingAppearance) { appearance }
                     }
                     SaveButton(story: story)
-                    Menu("Ещё", systemImage: "ellipsis") {
+                    Menu("More", systemImage: "ellipsis") {
                         if content?.html?.isEmpty == false {
-                            Button("Слушать", systemImage: "headphones") { speechRequest = UUID() }
+                            Button("Listen", systemImage: "headphones") { speechRequest = UUID() }
                                 .disabled(speech.active)
-                            Button("Заметка к выделенному", systemImage: "highlighter") { selectionRequest = UUID() }
-                            Button("Цитаты и заметки", systemImage: "text.quote") { showingHighlights = true }
+                            Button("Highlights and notes", systemImage: "text.quote") { showingHighlights = true }
                         }
                         if let original { ShareLink(item: original) }
                     }
@@ -100,38 +118,69 @@ struct Reader: View {
                         }
                     }
                     .overlay {
-                        if highlights.isEmpty { ContentUnavailableView("Пока нет цитат", systemImage: "text.quote") }
+                        if highlights.isEmpty { ContentUnavailableView("No highlights yet", systemImage: "text.quote") }
                     }
-                    .navigationTitle("Цитаты и заметки")
-                    .toolbar { Button("Готово") { showingHighlights = false } }
+                    .navigationTitle("Highlights and notes")
+                    .toolbar { Button("Done") { showingHighlights = false } }
                 }
             }
             .sheet(item: $draft, onDismiss: { noteError = nil }) { item in noteEditor(item) }
-            .alert("Выделение текста", isPresented: Binding(
+            .alert("Text selection", isPresented: Binding(
                 get: { noteError != nil && draft == nil },
                 set: { if !$0 { noteError = nil } }
             )) { Button("OK") { noteError = nil } } message: { Text(noteError ?? "") }
             .task {
-                async let log: Void = server.event("open", story: story)
+                async let log = server.event("open", story: story)
                 async let quotes: Void = loadHighlights()
                 await load(force: false)
-                await log
+                _ = await log
                 await quotes
             }
-        }
         .onDisappear { speech.stop() }
-        .presentationSizing(.page)
         .tint(EditorialPalette.clay)
+    }
+
+    @ViewBuilder private var selectionActions: some View {
+        if let quote = selectedQuote, draft == nil {
+            HStack(spacing: 4) {
+                Button("Highlight", systemImage: "highlighter") {
+                    Task { await highlight(quote) }
+                }
+                .buttonStyle(.glassProminent)
+                Button("Note", systemImage: "square.and.pencil") {
+                    startNote(quote)
+                    clearSelection()
+                }
+                .buttonStyle(.glass)
+            }
+            .controlSize(.regular)
+            .disabled(notePending)
+            .padding(16)
+            .transition(.opacity)
+        }
+    }
+
+    private func clearSelection() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            selectedQuote = nil
+        }
+        clearSelectionRequest = UUID()
+    }
+
+    private func selectionChanged(_ quote: String?) {
+        if (selectedQuote == nil) != (quote == nil) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { selectedQuote = quote }
+        } else { selectedQuote = quote }
     }
 
     private var miniPlayer: some View {
         HStack(spacing: 12) {
-            Button(speech.paused ? "Продолжить" : "Пауза",
+            Button(LocalizedStringKey(speech.paused ? "Resume" : "Pause"),
                    systemImage: speech.paused ? "play.fill" : "pause.fill") { speech.toggle() }
                 .labelStyle(.iconOnly)
             Text(story.title).font(.subheadline.weight(.medium)).lineLimit(1)
             Spacer(minLength: 0)
-            Button("Закрыть плеер", systemImage: "xmark") { speech.stop() }
+            Button("Close player", systemImage: "xmark") { speech.stop() }
                 .labelStyle(.iconOnly)
         }
         .buttonStyle(.borderless)
@@ -149,13 +198,9 @@ struct Reader: View {
         var note: String = ""
     }
 
-    private func startNote(_ selection: String?) {
-        guard let selection, !selection.isEmpty else {
-            noteError = "Сначала выдели фрагмент статьи."
-            return
-        }
+    private func startNote(_ selection: String) {
         guard selection.utf16.count <= 5_000 else {
-            noteError = "Выдели фрагмент короче 5 000 символов."
+            noteError = AppLanguage.text("Select fewer than 5,000 characters.")
             return
         }
         if let saved = highlights.first(where: { $0.quote == selection }) {
@@ -165,32 +210,64 @@ struct Reader: View {
         }
     }
 
+    private func highlight(_ quote: String) async {
+        guard quote.utf16.count <= 5_000 else {
+            noteError = AppLanguage.text("Select fewer than 5,000 characters.")
+            return
+        }
+        guard !notePending else { return }
+        guard !highlights.contains(where: { $0.quote == quote }) else {
+            clearSelection()
+            return
+        }
+        notePending = true
+        defer { notePending = false }
+        do {
+            try await createHighlight(quote, note: "")
+            clearSelection()
+        } catch { noteError = error.localizedDescription }
+    }
+
+    private func createHighlight(_ quote: String, note: String) async throws {
+        var fields = ["link": story.link, "article_title": story.title, "quote": quote, "note": note]
+        fields["feed_title"] = story.feed_title
+        fields["published_at"] = story.published_at
+        let saved: ArticleHighlight = try await server.request("highlights", method: "POST",
+                                                              data: JSONEncoder().encode(fields))
+        highlightRevision += 1
+        highlights.append(saved)
+    }
+
     private func loadHighlights() async {
-        do { highlights = try await server.request("highlights", query: ["link": story.link]) }
+        let revision = highlightRevision
+        do {
+            let rows: [ArticleHighlight] = try await server.request("highlights", query: ["link": story.link])
+            if revision == highlightRevision { highlights = rows }
+        }
         catch { if !Task.isCancelled { server.notice = error.localizedDescription } }
     }
 
     private func noteEditor(_ item: NoteDraft) -> some View {
         NavigationStack {
             Form {
-                Section("Цитата") { Text(item.quote).font(.system(.body, design: .serif)) }
-                Section("Заметка") {
+                Section("Quote") { Text(item.quote).font(.system(.body, design: .serif)) }
+                Section("Note") {
                     TextEditor(text: Binding(get: { draft?.note ?? "" }, set: { draft?.note = $0 }))
                         .frame(minHeight: 100)
                 }
                 if let noteError { Text(noteError).foregroundStyle(.red) }
                 if item.existingID != nil {
-                    Button("Удалить цитату", role: .destructive) { Task { await saveNote(delete: true) } }
+                    Button("Delete highlight", role: .destructive) { Task { await saveNote(delete: true) } }
                 }
             }
             .disabled(notePending)
-            .navigationTitle("Заметка")
+            .navigationTitle("Note")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { draft = nil }.disabled(notePending)
+                    Button("Cancel") { draft = nil }.disabled(notePending)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Сохранить") { Task { await saveNote() } }.disabled(notePending)
+                    Button("Save") { Task { await saveNote() } }.disabled(notePending)
                 }
             }
         }
@@ -205,6 +282,7 @@ struct Reader: View {
             if let id = item.existingID {
                 let data = delete ? nil : try JSONEncoder().encode(["note": item.note])
                 let _: Ack = try await server.request("highlights/\(id)", method: delete ? "DELETE" : "PATCH", data: data)
+                highlightRevision += 1
                 if delete { highlights.removeAll { $0.id == id } }
                 else {
                     highlights = highlights.map {
@@ -212,12 +290,7 @@ struct Reader: View {
                     }
                 }
             } else {
-                var fields = ["link": story.link, "article_title": story.title, "quote": item.quote, "note": item.note]
-                fields["feed_title"] = story.feed_title
-                fields["published_at"] = story.published_at
-                let saved: ArticleHighlight = try await server.request("highlights", method: "POST",
-                                                                     data: JSONEncoder().encode(fields))
-                highlights.append(saved)
+                try await createHighlight(item.quote, note: item.note)
             }
             draft = nil
         } catch { noteError = error.localizedDescription }
@@ -234,9 +307,9 @@ struct Reader: View {
                         .padding(.leading, CGFloat(min(max(heading.level - 2, 0), 3)) * 12)
                 }
             }
-            .navigationTitle("Оглавление")
+            .navigationTitle("Contents")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Готово") { showingContents = false } }
+            .toolbar { Button("Done") { showingContents = false } }
         }
         .frame(idealWidth: 350, idealHeight: 420)
         .presentationDetents([.medium, .large])
@@ -244,8 +317,8 @@ struct Reader: View {
 
     private var appearance: some View {
         Form {
-            Stepper("Размер текста: \(100 + sizeStep * 10)%", value: $sizeStep, in: -1...4)
-            Toggle("Шрифт с засечками", isOn: $serif)
+            Stepper("Text size: \(100 + sizeStep * 10)%", value: $sizeStep, in: -1...4)
+            Toggle("Serif type", isOn: $serif)
         }
         .frame(idealWidth: 320, idealHeight: 180)
         .presentationDetents([.medium])
@@ -253,9 +326,9 @@ struct Reader: View {
 
     @ViewBuilder private var fallback: some View {
         HStack {
-            if let original { Link("Открыть оригинал", destination: original) }
+            if let original { Link("Open original", destination: original) }
             if story.id > 0 {
-                Button("Повторить") { Task { await load(force: true) } }.disabled(loading)
+                Button("Try again") { Task { await load(force: true) } }.disabled(loading)
             }
         }.padding()
     }
@@ -335,7 +408,7 @@ private struct ArticleHTML: UIViewRepresentable {
     let serif: Bool
     let jump: ReaderJump?
     let highlights: [String]
-    let selectionRequest: UUID?
+    let clearSelectionRequest: UUID?
     let onSelectedQuote: (String?) -> Void
     let speechRequest: UUID?
     let onSpeechText: (String?) -> Void
@@ -344,7 +417,7 @@ private struct ArticleHTML: UIViewRepresentable {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var document = ""
         var task: Task<Void, Never>?
         var ready = false
@@ -353,7 +426,7 @@ private struct ArticleHTML: UIViewRepresentable {
         var reduceMotion = false
         var jump: ReaderJump?
         var highlights: [String] = []
-        var selectionRequest: UUID?
+        var clearSelectionRequest: UUID?
         var onSelectedQuote: ((String?) -> Void)?
         var speechRequest: UUID?
         var onSpeechText: ((String?) -> Void)?
@@ -365,6 +438,12 @@ private struct ArticleHTML: UIViewRepresentable {
         private var appliedJump: ReaderJump?
         private var appliedSize: CGFloat?
         private var appliedSerif: Bool?
+
+        func userContentController(_ userContentController: WKUserContentController,
+                                   didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let quote = message.body as? String else { return }
+            onSelectedQuote?(quote.isEmpty ? nil : quote)
+        }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             ready = true
@@ -394,7 +473,7 @@ private struct ArticleHTML: UIViewRepresentable {
 
         func applySettings(to webView: WKWebView) {
             guard ready else { return }
-            readSelection(in: webView)
+            clearSelection(in: webView)
             readSpeech(in: webView)
             renderHighlights(in: webView)
             let target = appliedJump == jump ? nil : jump?.headingID
@@ -429,27 +508,20 @@ private struct ArticleHTML: UIViewRepresentable {
             }
         }
 
-        private func readSelection(in webView: WKWebView) {
-            guard let selectionRequest, selectionRequest != consumedSelection else { return }
-            consumedSelection = selectionRequest
+        private func clearSelection(in webView: WKWebView) {
+            guard let clearSelectionRequest, clearSelectionRequest != consumedSelection else { return }
+            consumedSelection = clearSelectionRequest
             webView.callAsyncJavaScript(
-                """
-                const selection = window.getSelection();
-                const article = document.getElementById('article-text');
-                return article?.contains(selection?.anchorNode) && article.contains(selection?.focusNode)
-                  ? selection.toString().trim() : '';
-                """,
-                arguments: [:], in: nil, in: .defaultClient
-            ) { [weak self] result in
-                self?.onSelectedQuote?((try? result.get()) as? String)
-            }
+                "window.getSelection()?.removeAllRanges();",
+                arguments: [:], in: nil, in: .defaultClient, completionHandler: nil
+            )
         }
 
         private func renderHighlights(in webView: WKWebView) {
             guard appliedHighlights != highlights else { return }
             appliedHighlights = highlights
             webView.callAsyncJavaScript(
-                """
+                #"""
                 if (!CSS.highlights) return;
                 const article = document.getElementById('article-text');
                 const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
@@ -460,11 +532,20 @@ private struct ArticleHTML: UIViewRepresentable {
                   nodes.push({ node, start: text.length });
                   text += node.data;
                 }
+                const normalized = text.replace(/\s+/g, ' ');
+                const offsets = [];
+                for (const run of text.matchAll(/\s+|\S+/g)) {
+                  if (/\s/.test(run[0][0])) offsets.push([run.index, run.index + run[0].length - 1]);
+                  else for (let i = 0; i < run[0].length; i++) offsets.push([run.index + i, run.index + i]);
+                }
                 const ranges = [];
                 for (const quote of quotes) {
-                  const start = text.indexOf(quote);
-                  if (start < 0 || text.indexOf(quote, start + 1) >= 0) continue;
-                  const stop = start + quote.length - 1;
+                  const phrase = quote.trim().replace(/\s+/g, ' ');
+                  if (!phrase) continue;
+                  const match = normalized.indexOf(phrase);
+                  if (match < 0 || normalized.indexOf(phrase, match + 1) >= 0) continue;
+                  const start = offsets[match][0];
+                  const stop = offsets[match + phrase.length - 1][1];
                   const from = nodes.findLast(entry => entry.start <= start);
                   const to = nodes.findLast(entry => entry.start <= stop);
                   if (!from || !to) continue;
@@ -474,7 +555,7 @@ private struct ArticleHTML: UIViewRepresentable {
                   ranges.push(range);
                 }
                 CSS.highlights.set('magshorts', new Highlight(...ranges));
-                """,
+                """#,
                 arguments: ["quotes": highlights], in: nil, in: .defaultClient, completionHandler: nil
             )
         }
@@ -503,6 +584,22 @@ private struct ArticleHTML: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
+        config.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "articleSelection")
+        let selectionScript = """
+        const article = document.getElementById('article-text');
+        let lastSelection = '';
+        document.addEventListener('selectionchange', () => {
+            const selection = window.getSelection();
+            const valid = selection && article?.contains(selection.anchorNode) && article.contains(selection.focusNode);
+            const quote = valid ? selection.toString().trim() : '';
+            if (quote === lastSelection) return;
+            lastSelection = quote;
+            window.webkit.messageHandlers.articleSelection.postMessage(quote);
+        });
+        """
+        config.userContentController.addUserScript(WKUserScript(
+            source: selectionScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+        ))
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.isOpaque = false
@@ -519,7 +616,7 @@ private struct ArticleHTML: UIViewRepresentable {
             for: 19 * (1 + CGFloat(sizeStep) / 10),
             compatibleWith: UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
         )
-        let byline = [story.feed_title, minutes.map { "\($0) мин чтения" }]
+        let byline = [story.feed_title, minutes.map { AppLanguage.text("%lld min read", $0) }]
             .compactMap { $0 }.map(escape).joined(separator: " · ")
         let document = """
         <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -556,7 +653,7 @@ private struct ArticleHTML: UIViewRepresentable {
         coordinator.jump = jump
         coordinator.reduceMotion = reduceMotion
         coordinator.highlights = highlights
-        coordinator.selectionRequest = selectionRequest
+        coordinator.clearSelectionRequest = clearSelectionRequest
         coordinator.onSelectedQuote = onSelectedQuote
         coordinator.speechRequest = speechRequest
         coordinator.onSpeechText = onSpeechText
@@ -597,6 +694,7 @@ private struct ArticleHTML: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "articleSelection", contentWorld: .defaultClient)
         coordinator.saveProgress(from: view.scrollView)
         coordinator.task?.cancel()
         view.stopLoading()

@@ -6,6 +6,7 @@ enum EditorialPalette {
     static let inset = adaptive(0xf2f0e9, 0x302d28)
     static let line = adaptive(0xe8e5dc, 0x433f37)
     static let clay = adaptive(0xc96442, 0xeea48b)
+    static let selected = adaptive(0x9a4126, 0x9a4126)
 
     private static func adaptive(_ light: Int, _ dark: Int) -> Color {
         Color(uiColor: UIColor { traits in
@@ -22,9 +23,9 @@ private enum Shelf: Hashable {
 
     var title: String {
         switch self {
-        case .library: "Библиотека"
-        case .all: "Все публикации"
-        case .forYou: "Для вас"
+        case .library: AppLanguage.text("Library")
+        case .all: AppLanguage.text("All publications")
+        case .forYou: AppLanguage.text("For you")
         case .folder(let folder): folder.name
         case .feed(let feed): feed.title
         }
@@ -34,6 +35,7 @@ private enum Shelf: Hashable {
 struct Library: View {
     @Environment(Server.self) private var server
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var widthClass
     @State private var folders: [Folder] = []
     @State private var feeds: [Feed] = []
     @State private var shelf: Shelf? = .library
@@ -44,22 +46,32 @@ struct Library: View {
     @Namespace private var transition
 
     var body: some View {
-        NavigationSplitView(preferredCompactColumn: $compact) {
-            sidebar
-        } detail: {
-            NavigationStack(path: $path) {
-                page(shelf ?? .library)
-                    .navigationDestination(for: Shelf.self) { target in
-                        if case let .folder(folder) = target, !reduceMotion {
-                            page(target).navigationTransition(.zoom(sourceID: folder.id, in: transition))
-                        } else { page(target) }
-                    }
+        Group {
+            if widthClass == .compact {
+                detail(root: .library)
+            } else {
+                NavigationSplitView(preferredCompactColumn: $compact) {
+                    sidebar
+                } detail: {
+                    detail(root: shelf ?? .library)
+                }
             }
         }
         .tint(EditorialPalette.clay)
         .sheet(item: $section, onDismiss: { Task { await loadIndex() } }) { SectionScreen(section: $0) }
         .onChange(of: shelf) { _, _ in path = []; compact = .detail }
         .task { await loadIndex() }
+    }
+
+    private func detail(root: Shelf) -> some View {
+        NavigationStack(path: $path) {
+            page(root)
+                .navigationDestination(for: Shelf.self) { target in
+                    if case let .folder(folder) = target, !reduceMotion {
+                        page(target).navigationTransition(.zoom(sourceID: folder.id, in: transition))
+                    } else { page(target) }
+                }
+        }
     }
 
     private var sidebar: some View {
@@ -90,36 +102,37 @@ struct Library: View {
                     .buttonStyle(.plain)
             }
         }
-        Label("Библиотека", systemImage: "books.vertical").tag(Shelf.library)
-        Label("Для вас", systemImage: "sparkles").tag(Shelf.forYou)
-        Label("Все публикации", systemImage: "newspaper").tag(Shelf.all)
-        Section("Папки") {
+        Label("Library", systemImage: "books.vertical").tag(Shelf.library)
+        Label("For you", systemImage: "sparkles").tag(Shelf.forYou)
+        Label("All publications", systemImage: "newspaper").tag(Shelf.all)
+        Section("Folders") {
             ForEach(folders) { folder in
                 Label(folder.name, systemImage: "folder").tag(Shelf.folder(folder))
             }
         }
-        Section("Источники") {
+        Section("Sources") {
             ForEach(feeds) { feed in
-                Label(feed.title, systemImage: "dot.radiowaves.left.and.right").tag(Shelf.feed(feed))
+                FeedLabel(feed: feed).tag(Shelf.feed(feed))
             }
         }
     }
 
     private var accountMenu: some View {
         Menu {
-            Button("Выйти", systemImage: "rectangle.portrait.and.arrow.right") {
+            Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") {
                 Task {
                     do { try await server.logout() }
                     catch { server.notice = error.localizedDescription }
                 }
             }
-        } label: { Label("Учётная запись", systemImage: "person.crop.circle") }
+        } label: { Label("Account", systemImage: "person.crop.circle") }
     }
 
     private func page(_ target: Shelf) -> some View {
         StoryList(shelf: target, openSection: { section = $0 }) {
             if target == .library {
                 if let issue { Failure(message: issue) { Task { await loadIndex() } } }
+                if widthClass == .compact { quickLinks }
                 if !folders.isEmpty {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 252), spacing: 16)], spacing: 14) {
                         ForEach(folders) { folder in
@@ -131,13 +144,36 @@ struct Library: View {
                         }
                     }.padding(.vertical, 12)
                 }
-                Text("Последние статьи").font(.title2.bold())
+                Text("Latest articles").font(.title2.bold())
             } else if case let .folder(folder) = target {
                 FolderTile(folder: folder).frame(maxWidth: 430, alignment: .leading)
-                Text("Последние статьи").font(.title2.bold())
+                Text("Latest articles").font(.title2.bold())
             }
         }
         .id(target)
+    }
+
+    private var quickLinks: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack { quickLink(.digest); quickLink(.sources) }
+                VStack(alignment: .leading) { quickLink(.digest); quickLink(.sources) }
+            }
+            DisclosureGroup("Publications") {
+                VStack(alignment: .leading, spacing: 12) {
+                    NavigationLink(value: Shelf.forYou) { Label("For you", systemImage: "sparkles") }
+                    NavigationLink(value: Shelf.all) { Label("All publications", systemImage: "newspaper") }
+                    ForEach(feeds) { feed in
+                        NavigationLink(value: Shelf.feed(feed)) { FeedLabel(feed: feed) }
+                    }
+                }.padding(.top, 9)
+            }.padding(.horizontal, 4)
+        }
+    }
+
+    private func quickLink(_ entry: AppSection) -> some View {
+        Button { section = entry } label: { Label(entry.title, systemImage: entry.icon) }
+            .buttonStyle(.glass)
     }
 
     private func loadIndex() async {
@@ -147,6 +183,46 @@ struct Library: View {
             (folders, feeds) = try await (groups, subscriptions)
             issue = nil
         } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+    }
+}
+
+struct FeedLabel: View {
+    let feed: Feed
+
+    var body: some View {
+        HStack(spacing: 9) {
+            favicon
+            Text(feed.title)
+        }
+    }
+
+    private var faviconURL: URL? {
+        guard let address = feed.site_url ?? feed.url,
+              var parts = URLComponents(string: address),
+              let host = parts.host, !host.isEmpty else { return nil }
+        parts.scheme = "https"
+        parts.path = "/favicon.ico"
+        parts.query = nil
+        parts.fragment = nil
+        parts.user = nil
+        parts.password = nil
+        return parts.url
+    }
+
+    private var favicon: some View {
+        AsyncImage(url: faviconURL) { phase in
+            if let icon = phase.image { icon.resizable().scaledToFit() }
+            else {
+                Text(feed.title.prefix(1).uppercased())
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EditorialPalette.clay)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(EditorialPalette.inset)
+            }
+        }
+        .frame(width: 23, height: 23)
+        .clipShape(.rect(cornerRadius: 5))
+        .accessibilityHidden(true)
     }
 }
 
@@ -183,7 +259,7 @@ private struct FolderTile: View {
 
     private var name: some View { Text(folder.name).font(.headline) }
     private var count: some View {
-        Text("Источников: \(folder.feed_count)").font(.caption).foregroundStyle(.secondary)
+        Text("Sources: \(folder.feed_count)").font(.caption).foregroundStyle(.secondary)
     }
 }
 
@@ -232,9 +308,9 @@ private enum StoryDensity: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .cards: "Карточки"
-        case .list: "Список"
-        case .compact: "Компактно"
+        case .cards: AppLanguage.text("Cards")
+        case .list: AppLanguage.text("List")
+        case .compact: AppLanguage.text("Compact")
         }
     }
 
@@ -303,9 +379,9 @@ private struct StoryList<Header: View>: View {
                     storyGrid(stories)
                     if let issue { Failure(message: issue) { Task { await load(reset: false) } } }
                     else if loading { ProgressView().frame(maxWidth: .infinity) }
-                    else if stories.isEmpty { ContentUnavailableView("Пока нет статей", systemImage: "newspaper") }
+                    else if stories.isEmpty { ContentUnavailableView("No articles yet", systemImage: "newspaper") }
                     else if more {
-                        Button("Загрузить ещё") { Task { await load(reset: false) } }.buttonStyle(.glass)
+                        Button("Load more") { Task { await load(reset: false) } }.buttonStyle(.glass)
                     }
                 } else if let searchIssue {
                     Failure(message: searchIssue) { Task { await find(query) } }
@@ -320,21 +396,21 @@ private struct StoryList<Header: View>: View {
         }
         .background(EditorialPalette.paper)
         .navigationTitle(shelf.title)
-        .searchable(text: $search, prompt: "Поиск по заголовкам и тегам")
+        .searchable(text: $search, prompt: "Search titles and tags")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Picker("Вид", selection: $density) {
+                    Picker("Layout", selection: $density) {
                         ForEach(StoryDensity.allCases, id: \.self) { mode in
                             Label(mode.label, systemImage: mode.icon).tag(mode)
                         }
                     }
                 } label: { Label(density.label, systemImage: density.icon) }
-                .accessibilityLabel("Вид ленты")
+                .accessibilityLabel("Feed layout")
             }
             if widthClass == .compact {
                 ToolbarItem(placement: .primaryAction) {
-                    Menu("Разделы", systemImage: "ellipsis") {
+                    Menu("Sections", systemImage: "ellipsis") {
                         ForEach(AppSection.allCases) { entry in
                             Button(entry.title, systemImage: entry.icon) { openSection(entry) }
                         }

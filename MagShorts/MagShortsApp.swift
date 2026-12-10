@@ -3,20 +3,22 @@ import SwiftUI
 @main
 struct MagShortsApp: App {
     @State private var server = Server()
+    @AppStorage(AppLanguage.preferenceKey) private var language: AppLanguage = .english
 
     var body: some Scene {
         WindowGroup {
             ZStack {
-                if server.restoring { ProgressView("Подключение…") }
+                if server.restoring { ProgressView("Connecting…") }
                 else if let problem = server.restoreError {
                     VStack {
                         Failure(message: problem) { Task { await server.restore() } }
-                        Button("Сменить сервер") { server.forgetSession() }.padding()
+                        Button("Change server") { server.forgetSession() }.padding()
                     }
                 } else if server.account == nil { SignIn() }
                 else { Home() }
             }
             .environment(server)
+            .environment(\.locale, language.locale)
             .task { if server.restoring { await server.restore() } }
         }
     }
@@ -27,8 +29,8 @@ struct Failure: View {
     let retry: () -> Void
     var body: some View {
         ContentUnavailableView {
-            Label("Не удалось загрузить", systemImage: "wifi.exclamationmark")
-        } description: { Text(message) } actions: { Button("Повторить", action: retry) }
+            Label("Couldn't load", systemImage: "wifi.exclamationmark")
+        } description: { Text(message) } actions: { Button("Try again", action: retry) }
     }
 }
 
@@ -45,15 +47,15 @@ private struct SignIn: View {
         NavigationStack {
             EditorialPage {
                 EditorialPanel {
-                    Label("Сервер magShorts", systemImage: "server.rack").font(.headline)
+                    Label("magShorts server", systemImage: "server.rack").font(.headline)
                     TextField("https://magshorts.example.com", text: $server.address)
                         .keyboardType(.URL).textContentType(.URL)
                 }
                 EditorialPanel {
-                    Text("Учётная запись").font(.headline)
-                    TextField("Имя пользователя", text: $username).textContentType(.username)
+                    Text("Account").font(.headline)
+                    TextField("Username", text: $username).textContentType(.username)
                     Divider()
-                    SecureField("Пароль", text: $password).textContentType(register ? .newPassword : .password)
+                    SecureField("Password", text: $password).textContentType(register ? .newPassword : .password)
                 }
                 if let error { Text(error).foregroundStyle(.red) }
                 Button {
@@ -63,10 +65,13 @@ private struct SignIn: View {
                         do { try await server.login(username, password, register: register) }
                         catch { self.error = error.localizedDescription }
                     }
-                } label: { if busy { ProgressView() } else { Text(register ? "Создать аккаунт" : "Войти").frame(maxWidth: .infinity) } }
+                } label: {
+                    if busy { ProgressView() }
+                    else { Text(LocalizedStringKey(register ? "Create account" : "Sign in")).frame(maxWidth: .infinity) }
+                }
                 .buttonStyle(.glassProminent)
                 .disabled(username.isEmpty || password.isEmpty || server.address.isEmpty)
-                Button(register ? "Уже есть аккаунт" : "Создать аккаунт") {
+                Button(LocalizedStringKey(register ? "I already have an account" : "Create account")) {
                     register.toggle()
                     error = nil
                 }.buttonStyle(.glass)
@@ -91,9 +96,9 @@ private struct Home: View {
         Group {
             if ready {
                 TabView(selection: $area) {
-                    Tab("Библиотека", systemImage: "books.vertical", value: Area.library) { Library() }
+                    Tab("Library", systemImage: "books.vertical", value: Area.library) { Library() }
                     Tab("Shorts", systemImage: "rectangle.stack", value: Area.shorts) { Shorts(active: area == .shorts) }
-                    Tab("Сохранённое", systemImage: "bookmark", value: Area.saved) { Saved() }
+                    Tab("Read later", systemImage: "bookmark", value: Area.saved) { Saved() }
                 }
                 .tint(EditorialPalette.clay)
             } else if let problem { Failure(message: problem) { Task { await refresh() } } }
@@ -105,7 +110,7 @@ private struct Home: View {
         }
         .alert("magShorts", isPresented: Binding(get: { server.notice != nil },
                                                  set: { if !$0 { server.notice = nil } })) {
-            Button("Закрыть") { server.notice = nil }
+            Button("Close") { server.notice = nil }
         } message: { Text(server.notice ?? "") }
     }
 
@@ -120,9 +125,10 @@ struct SaveButton: View {
     @Environment(Server.self) private var server
     let story: Story
     var body: some View {
-        let saved = server.saved.contains { $0.link == story.link }
+        let saved = server.isSaved(story)
         Button { Task { await server.toggle(story) } } label: {
-            Label(saved ? "Убрать из сохранённого" : "Сохранить", systemImage: saved ? "bookmark.fill" : "bookmark")
+            Label(LocalizedStringKey(saved ? "Remove from Read later" : "Save"),
+                  systemImage: saved ? "bookmark.fill" : "bookmark")
         }
         .disabled(server.pending.contains(story.link))
     }
@@ -199,13 +205,13 @@ private struct Saved: View {
     var body: some View {
         NavigationStack {
             EditorialPage {
-                Picker("Сохранённое", selection: $quotes) {
-                    Text("Статьи").tag(false)
-                    Text("Цитаты").tag(true)
+                Picker("Read later", selection: $quotes) {
+                    Text("Articles").tag(false)
+                    Text("Highlights").tag(true)
                 }.pickerStyle(.segmented).padding(5).glassEffect(.regular, in: .capsule)
                 if quotes { quoteRows } else { savedRows }
             }
-            .searchable(text: $query, prompt: quotes ? "Цитаты и заметки" : "Сохранённые статьи")
+            .searchable(text: $query, prompt: Text(LocalizedStringKey(quotes ? "Highlights and notes" : "Saved articles")))
             .refreshable {
                 if quotes { await loadQuotes() }
                 else {
@@ -213,7 +219,7 @@ private struct Saved: View {
                 }
             }
             .task(id: quotes) { if quotes { await loadQuotes() } }
-            .navigationTitle("Сохранённое")
+            .navigationTitle("Read later")
             .sheet(item: $selected, onDismiss: { if quotes { Task { await loadQuotes() } } }) { Reader(story: $0) }
         }
     }
@@ -231,7 +237,7 @@ private struct Saved: View {
                 if progress >= 0.02 {
                     Button { selected = story } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Продолжить · \(progress, format: .percent.precision(.fractionLength(0)))")
+                            Text("Resume · \(progress, format: .percent.precision(.fractionLength(0)))")
                                 .font(.caption.weight(.semibold))
                             ProgressView(value: progress)
                         }
@@ -261,7 +267,7 @@ private struct Saved: View {
 
     @ViewBuilder private var empty: some View {
         if term.isEmpty {
-            ContentUnavailableView(quotes ? "Пока нет цитат" : "Пока нет сохранённых статей",
+            ContentUnavailableView(LocalizedStringKey(quotes ? "No highlights yet" : "No saved articles yet"),
                                    systemImage: quotes ? "text.quote" : "bookmark")
         } else { ContentUnavailableView.search(text: term) }
     }

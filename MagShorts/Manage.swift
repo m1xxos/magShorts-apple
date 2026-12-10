@@ -32,13 +32,13 @@ struct SourcesScreen: View {
             }
         }
 
-        var title: String {
+        var title: LocalizedStringKey {
             switch self {
-            case .addFeed: "Новый источник"
-            case .addFolder: "Новая папка"
-            case .addLocal: "Городской источник"
-            case .folder: "Настройки папки"
-            case .feed, .local: "Настройки источника"
+            case .addFeed: "New source"
+            case .addFolder: "New folder"
+            case .addLocal: "Local source"
+            case .folder: "Folder settings"
+            case .feed, .local: "Source settings"
             }
         }
     }
@@ -59,13 +59,13 @@ struct SourcesScreen: View {
             else if !loaded { ProgressView().frame(maxWidth: .infinity) }
             else { groups }
         }
-        .searchable(text: $query, prompt: "Поиск источников")
+        .searchable(text: $query, prompt: "Search sources")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Menu("Добавить", systemImage: "plus") {
-                    Button("Источник", systemImage: "link") { open(.addFeed) }
-                    Button("Папку", systemImage: "folder.badge.plus") { open(.addFolder) }
-                    if !city.city.isEmpty { Button("Городской источник", systemImage: "building.2") { open(.addLocal) } }
+                Menu("Add", systemImage: "plus") {
+                    Button("Source", systemImage: "link") { open(.addFeed) }
+                    Button("Folder", systemImage: "folder.badge.plus") { open(.addFolder) }
+                    if !city.city.isEmpty { Button("Local source", systemImage: "building.2") { open(.addLocal) } }
                 }.disabled(pending)
             }
         }
@@ -73,10 +73,10 @@ struct SourcesScreen: View {
             removing = queuedRemoval
             queuedRemoval = nil
         }) { editorForm($0) }
-        .confirmationDialog("Удалить из библиотеки?", isPresented: Binding(
+        .confirmationDialog("Remove from the library?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), titleVisibility: .visible) {
-            Button("Удалить", role: .destructive) {
+            Button("Delete", role: .destructive) {
                 if let item = removing { Task { await remove(item) } }
                 removing = nil
             }
@@ -94,7 +94,7 @@ struct SourcesScreen: View {
                         Label(folder.name, systemImage: "folder")
                             .font(.system(.title3, design: .serif).bold())
                         Spacer()
-                        Button("Настройки папки", systemImage: "ellipsis") { open(.folder(folder)) }
+                        Button("Folder settings", systemImage: "ellipsis") { open(.folder(folder)) }
                             .labelStyle(.iconOnly).buttonStyle(.glass)
                     }
                     ForEach(members) { feedRow($0) }
@@ -104,7 +104,7 @@ struct SourcesScreen: View {
         let rest = visibleFeeds.filter { feed in !folders.contains { $0.id == feed.folder_id } }
         if !rest.isEmpty {
             EditorialPanel {
-                Text("Без папки").font(.headline)
+                Text("No folder").font(.headline)
                 ForEach(rest) { feedRow($0) }
             }
         }
@@ -115,12 +115,12 @@ struct SourcesScreen: View {
                     HStack {
                         Text(feed.title)
                         Spacer()
-                        Button("Убрать", systemImage: "xmark", role: .destructive) {
+                        Button("Remove", systemImage: "xmark", role: .destructive) {
                             removing = .local(feed)
                         }.labelStyle(.iconOnly)
                     }
                 }
-                Button("Добавить городской источник", systemImage: "plus") { open(.addLocal) }
+                Button("Add local source", systemImage: "plus") { open(.addLocal) }
                     .buttonStyle(.glass)
             }
         } else if visibleFeeds.isEmpty && !query.isEmpty {
@@ -131,19 +131,19 @@ struct SourcesScreen: View {
     private func feedRow(_ feed: Feed) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text(feed.title).font(.headline)
+                FeedLabel(feed: feed).font(.headline)
                 if (feed.failures ?? 0) > 0 {
-                    Text("Ошибка последнего обновления").foregroundStyle(EditorialPalette.clay)
+                    Text("Last refresh failed").foregroundStyle(EditorialPalette.clay)
                 } else if feed.enabled == 0 {
-                    Text("На паузе").foregroundStyle(.secondary)
+                    Text("Paused").foregroundStyle(.secondary)
                 }
             }.font(.caption)
             Spacer()
-            Menu("Действия", systemImage: "ellipsis") {
-                Button("Редактировать") { open(.feed(feed)) }
-                Button("Обновить") { Task { await refreshFeed(feed.id) } }
-                Button("Перенести в «Открытия»") { Task { await retireFeed(feed.id) } }
-                Button("Удалить", role: .destructive) { removing = .feed(feed) }
+            Menu("Actions", systemImage: "ellipsis") {
+                Button("Edit") { open(.feed(feed)) }
+                Button("Refresh") { Task { await refreshFeed(feed.id) } }
+                Button("Move to Discover") { Task { await retireFeed(feed.id) } }
+                Button("Delete", role: .destructive) { removing = .feed(feed) }
             }.labelStyle(.iconOnly)
         }
         .padding(.vertical, 6)
@@ -176,19 +176,19 @@ struct SourcesScreen: View {
             Form {
                 switch item {
                 case .addFeed, .addLocal:
-                    TextField("Адрес сайта или RSS", text: $url).keyboardType(.URL)
+                    TextField("Website or RSS URL", text: $url).keyboardType(.URL)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                     if item.id == "addFeed" { folderPicker }
                 case .feed, .local:
-                    TextField("Название", text: $name)
+                    TextField("Name", text: $name)
                     folderPicker
-                    Toggle("Источник включён", isOn: $includedInMain)
+                    Toggle("Source enabled", isOn: $includedInMain)
                 case .folder, .addFolder:
-                    TextField("Название", text: $name)
-                    Toggle("Показывать в «Для вас»", isOn: $includedInMain)
-                    if case .folder = item { Toggle("Включать в дайджест", isOn: $includedInDigest) }
+                    TextField("Name", text: $name)
+                    Toggle("Show in For you", isOn: $includedInMain)
+                    if case .folder = item { Toggle("Include in Digest", isOn: $includedInDigest) }
                     if case .folder = item {
-                        Button("Удалить папку", role: .destructive) { queuedRemoval = item; editor = nil }
+                        Button("Delete folder", role: .destructive) { queuedRemoval = item; editor = nil }
                     }
                 }
                 if let entryError { Text(entryError).foregroundStyle(.red) }
@@ -198,10 +198,10 @@ struct SourcesScreen: View {
             .navigationTitle(item.title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { editor = nil }.disabled(pending)
+                    Button("Cancel") { editor = nil }.disabled(pending)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Сохранить") { Task { await save(item) } }
+                    Button("Save") { Task { await save(item) } }
                         .disabled(pending || (name + url).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -209,8 +209,8 @@ struct SourcesScreen: View {
     }
 
     private var folderPicker: some View {
-        Picker("Папка", selection: $folderID) {
-            Text("Без папки").tag(nil as Int?)
+        Picker("Folder", selection: $folderID) {
+            Text("No folder").tag(nil as Int?)
             ForEach(folders) { folder in Text(folder.name).tag(Optional(folder.id)) }
         }
     }
@@ -314,16 +314,13 @@ struct PreferencesScreen: View {
     @State private var issue: String?
     @AppStorage("reader.serif") private var serif = true
     @AppStorage("reader.sizeStep") private var size = 0
+    @AppStorage(AppLanguage.preferenceKey) private var language: AppLanguage = .english
 
     private struct Profile: Decodable { let email: String?; let email_weekly_digest: Int }
     private struct ProfileUpdate: Encodable { let email: String; let email_weekly_digest: Bool }
 
     var body: some View {
-        Group {
-            if !loaded, let issue { Failure(message: issue) { Task { await load() } } }
-            else if !loaded { ProgressView() }
-            else { form }
-        }
+        form
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(EditorialPalette.paper)
         .task { await load() }
@@ -331,37 +328,48 @@ struct PreferencesScreen: View {
 
     private var form: some View {
         Form {
-            Section("Чтение") {
-                Toggle("Шрифт с засечками", isOn: $serif)
-                Stepper("Размер текста: \(100 + size * 10)%", value: $size, in: -1...4)
-            }
-            Section("Дайджест") {
-                TextField("Ежедневно, например 08:00", text: setting("digest_daily_at"))
-                TextField("Еженедельно, например Sun 19:00", text: setting("digest_weekly_at"))
-                TextField("Часовой пояс", text: setting("digest_tz")).autocorrectionDisabled()
-                TextField("Город", text: setting("city"))
-            }
-            Section("Учётная запись") {
-                if let username = server.account?.username { LabeledContent("Пользователь", value: username) }
-                TextField("Почта", text: $email)
-                    .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Toggle("Присылать еженедельный выпуск", isOn: $weekly)
-            }
-            Section("Подключения") {
-                NavigationLink { ConnectionsScreen() } label: {
-                    Label("Obsidian и API-токены", systemImage: "key")
+            Section("Language") {
+                Picker("Language", selection: $language) {
+                    ForEach(AppLanguage.allCases, id: \.self) { option in Text(option.title).tag(option) }
                 }
             }
-            if let issue { Text(issue).foregroundStyle(.red) }
+            Section("Reading") {
+                Toggle("Serif type", isOn: $serif)
+                Stepper("Text size: \(100 + size * 10)%", value: $size, in: -1...4)
+            }
+            if loaded { serverPreferences }
+            else if let issue { Failure(message: issue) { Task { await load() } } }
+            else { ProgressView() }
         }
         .scrollContentBackground(.hidden)
         .disabled(pending)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Сохранить") { Task { await save() } }
-                    .disabled(pending || (values == original && email == originalEmail && weekly == originalWeekly))
+                Button("Save") { Task { await save() } }
+                    .disabled(pending || !loaded || (values == original && email == originalEmail && weekly == originalWeekly))
             }
         }
+    }
+
+    @ViewBuilder private var serverPreferences: some View {
+            Section("Digest") {
+                TextField("Daily, e.g. 08:00", text: setting("digest_daily_at"))
+                TextField("Weekly, e.g. Sun 19:00", text: setting("digest_weekly_at"))
+                TextField("Time zone", text: setting("digest_tz")).autocorrectionDisabled()
+                TextField("City", text: setting("city"))
+            }
+            Section("Account") {
+                if let username = server.account?.username { LabeledContent("User", value: username) }
+                TextField("Email", text: $email)
+                    .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Toggle("Email the weekly digest", isOn: $weekly)
+            }
+            Section("Connections") {
+                NavigationLink { ConnectionsScreen() } label: {
+                    Label("Obsidian and API tokens", systemImage: "key")
+                }
+            }
+            if let issue { Text(issue).foregroundStyle(.red) }
     }
 
     private func setting(_ key: String) -> Binding<String> {
@@ -426,37 +434,37 @@ private struct ConnectionsScreen: View {
 
     var body: some View {
         Form {
-            Section("Новый токен") {
-                TextField("Название", text: $name)
-                Button("Создать") { Task { await create() } }
+            Section("New token") {
+                TextField("Name", text: $name)
+                Button("Create") { Task { await create() } }
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if let newToken {
-                Section("Сохрани токен: он показывается один раз") {
+                Section("Copy this token before closing") {
                     Text(newToken).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                    Button("Скопировать", systemImage: "doc.on.doc") { UIPasteboard.general.string = newToken }
-                    Button("Скрыть") { self.newToken = nil }
+                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = newToken }
+                    Button("Hide") { self.newToken = nil }
                 }
             }
-            Section("Активные токены") {
+            Section("Active tokens") {
                 ForEach(tokens) { token in
                     VStack(alignment: .leading) {
                         Text(token.name)
                         Text(token.prefix + "…").font(.caption.monospaced()).foregroundStyle(.secondary)
                         if let used = token.last_used_at { Text(used).font(.caption).foregroundStyle(.secondary) }
                     }
-                    .swipeActions { Button("Отозвать", role: .destructive) { revoking = token } }
+                    .swipeActions { Button("Revoke", role: .destructive) { revoking = token } }
                 }
             }
             if let issue { Text(issue).foregroundStyle(.red) }
         }
         .disabled(pending)
         .scrollContentBackground(.hidden).background(EditorialPalette.paper)
-        .navigationTitle("Подключения")
-        .confirmationDialog("Отозвать токен?", isPresented: Binding(
+        .navigationTitle("Connections")
+        .confirmationDialog("Revoke token?", isPresented: Binding(
             get: { revoking != nil }, set: { if !$0 { revoking = nil } }
         )) {
-            Button("Отозвать", role: .destructive) {
+            Button("Revoke", role: .destructive) {
                 if let token = revoking { Task { await revoke(token) } }
                 revoking = nil
             }

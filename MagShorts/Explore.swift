@@ -5,13 +5,13 @@ enum AppSection: String, CaseIterable, Identifiable {
     case digest, discover, stats, sources, settings
     var id: Self { self }
 
-    var title: String {
+    var title: LocalizedStringKey {
         switch self {
-        case .digest: "Дайджест"
-        case .discover: "Открытия"
-        case .stats: "Статистика"
-        case .sources: "Источники"
-        case .settings: "Настройки"
+        case .digest: "Digest"
+        case .discover: "Discover"
+        case .stats: "Reading stats"
+        case .sources: "Sources"
+        case .settings: "Settings"
         }
     }
 
@@ -44,7 +44,7 @@ struct SectionScreen: View {
             .navigationTitle(section.title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Закрыть", systemImage: "xmark") { dismiss() }
+                    Button("Close", systemImage: "xmark") { dismiss() }
                 }
             }
         }
@@ -119,33 +119,33 @@ private struct DigestScreen: View {
 
     var body: some View {
         EditorialPage {
-            Picker("Выпуск", selection: $kind) {
-                Text("День").tag("daily")
-                Text("Неделя").tag("weekly")
-                Text("Мой город").tag("city")
+            Picker("Edition", selection: $kind) {
+                Text("Day").tag("daily")
+                Text("Week").tag("weekly")
+                Text("My city").tag("city")
             }.pickerStyle(.segmented).padding(5).glassEffect(.regular, in: .capsule)
             if let error { Failure(message: error) { Task { await load(kind) } } }
             else if !loaded { ProgressView().frame(maxWidth: .infinity) }
             else if let edition { editionContent(edition) }
-            else { ContentUnavailableView("Выпуска пока нет", systemImage: "newspaper") }
+            else { ContentUnavailableView("No edition yet", systemImage: "newspaper") }
         }
         .task(id: kind) { await load(kind) }
         .refreshable { await load(kind) }
         .sheet(item: $selected) { Reader(story: $0) }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Собрать выпуск", systemImage: "arrow.clockwise") { Task { await build() } }
+                Button("Build edition", systemImage: "arrow.clockwise") { Task { await build() } }
                     .disabled(building)
             }
         }
     }
 
     @ViewBuilder private func editionContent(_ edition: Edition) -> some View {
-        Text("\(edition.period_start.prefix(10)) · \(edition.total_articles) статей · \(edition.total_publications) источников")
+        Text("\(edition.period_start.prefix(10)) · \(edition.total_articles) articles · \(edition.total_publications) sources")
             .font(.subheadline).foregroundStyle(.secondary)
         if !edition.three_lines.isEmpty {
             EditorialPanel {
-                Text("В трёх строках").font(.headline)
+                Text("In three lines").font(.headline)
                 ForEach(Array(edition.three_lines.enumerated()), id: \.offset) { _, line in Text(line) }
             }
         }
@@ -164,21 +164,24 @@ private struct DigestScreen: View {
                 if let summary = lead.summary { Text(summary).foregroundStyle(.secondary) }
                 HStack {
                     SaveButton(story: lead.story).buttonStyle(.glass)
-                    Button("Пропустить") { skip(lead) }.buttonStyle(.glass)
+                    Button("Skip") { skip(lead) }.buttonStyle(.glass)
                 }
             }
         }
-        section("Стоит прочитать", visible.filter { $0.section == "also" })
-        section("Коротко", visible.filter { $0.section == "quick" })
+        section("Worth reading", visible.filter { $0.section == "also" })
+        section("Quick reads", visible.filter { $0.section == "quick" })
         let rest = visible.filter { $0.section == "rest" }
         if !rest.isEmpty {
-            Button(showRest ? "Свернуть" : "Ещё статьи (\(rest.count))") { showRest.toggle() }
+            Button { showRest.toggle() } label: {
+                if showRest { Text("Show less") }
+                else { Text("More articles (\(rest.count))") }
+            }
                 .buttonStyle(.glass)
-            if showRest { section("Остальные статьи", rest) }
+            if showRest { section("More articles", rest) }
         }
     }
 
-    @ViewBuilder private func section(_ title: String, _ items: [Edition.Item]) -> some View {
+    @ViewBuilder private func section(_ title: LocalizedStringKey, _ items: [Edition.Item]) -> some View {
         if !items.isEmpty {
             Text(title).font(.headline)
             EditorialPanel {
@@ -186,7 +189,7 @@ private struct DigestScreen: View {
                     HStack {
                         Button { selected = item.story } label: { StoryRow(story: item.story) }.buttonStyle(.plain)
                         SaveButton(story: item.story).labelStyle(.iconOnly).buttonStyle(.glass)
-                        Button("Пропустить", systemImage: "xmark") { skip(item) }
+                        Button("Skip", systemImage: "xmark") { skip(item) }
                             .labelStyle(.iconOnly).buttonStyle(.glass)
                     }
                     if item.id != items.last?.id { Divider() }
@@ -270,9 +273,9 @@ private struct DiscoverScreen: View {
 
     var body: some View {
         EditorialPage {
-            Picker("Открытия", selection: $mode) {
-                Text("Издания").tag("publications")
-                Text("Статьи").tag("articles")
+            Picker("Discover", selection: $mode) {
+                Text("Publications").tag("publications")
+                Text("Articles").tag("articles")
             }.pickerStyle(.segmented).padding(5).glassEffect(.regular, in: .capsule)
             if mode == "publications" {
                 ForEach(publications) { publication in publicationPanel(publication) }
@@ -286,18 +289,18 @@ private struct DiscoverScreen: View {
             }
             if let problem { Failure(message: problem) { Task { await load(reset: offset == 0) } } }
             else if busy { ProgressView().frame(maxWidth: .infinity) }
-            else if offset == 0 { ContentUnavailableView("Пока ничего не найдено", systemImage: "safari") }
+            else if offset == 0 { ContentUnavailableView("No results yet", systemImage: "safari") }
             else if offset < total {
-                Button("Показать ещё") { Task { await load(reset: false) } }.buttonStyle(.glass)
+                Button("Show more") { Task { await load(reset: false) } }.buttonStyle(.glass)
             }
         }
-        .searchable(text: $search, prompt: "Издания и статьи")
+        .searchable(text: $search, prompt: "Publications and articles")
         .task(id: Filter(mode: mode, search: search)) { await load(reset: true, debounce: true) }
         .refreshable { await load(reset: true) }
         .sheet(item: $selected) { Reader(story: $0) }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Найти новые издания", systemImage: "sparkles") { Task { await suggest() } }
+                Button("Find new publications", systemImage: "sparkles") { Task { await suggest() } }
                     .disabled(discovering)
             }
         }
@@ -323,9 +326,9 @@ private struct DiscoverScreen: View {
 
     private func actions(id: Int) -> some View {
         HStack {
-            Button("Подписаться", systemImage: "plus") { Task { await change(id, subscribe: true) } }
+            Button("Subscribe", systemImage: "plus") { Task { await change(id, subscribe: true) } }
                 .buttonStyle(.glassProminent)
-            Button("Скрыть", systemImage: "xmark") { Task { await change(id, subscribe: false) } }
+            Button("Hide", systemImage: "xmark") { Task { await change(id, subscribe: false) } }
                 .buttonStyle(.glass)
         }.disabled(pending.contains(id))
     }
@@ -379,7 +382,7 @@ private struct DiscoverScreen: View {
         do {
             let result: Result = try await server.request("discover/suggest", method: "POST")
             await load(reset: true)
-            if result.added == 0 { server.notice = "Новых изданий пока нет." }
+            if result.added == 0 { server.notice = AppLanguage.text("No new publications yet.") }
         } catch { server.notice = error.localizedDescription }
     }
 }
@@ -422,10 +425,10 @@ private struct ReadingStatsScreen: View {
 
     var body: some View {
         EditorialPage {
-            Picker("Период", selection: $range) {
-                Text("Неделя").tag("week")
-                Text("Месяц").tag("month")
-                Text("Год").tag("year")
+            Picker("Period", selection: $range) {
+                Text("Week").tag("week")
+                Text("Month").tag("month")
+                Text("Year").tag("year")
             }.pickerStyle(.segmented).padding(5).glassEffect(.regular, in: .capsule)
             if let issue { Failure(message: issue) { Task { await load(range) } } }
             else if let stats { report(stats) }
@@ -437,15 +440,15 @@ private struct ReadingStatsScreen: View {
 
     @ViewBuilder private func report(_ stats: ReadingStats) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-            metric("Открыто статей", stats.articles_read)
-            metric("Минут чтения", stats.seconds_reading / 60)
-            metric("Сохранено", stats.saved)
-            metric("Дней подряд", stats.streak_days)
+            metric("Articles opened", stats.articles_read)
+            metric("Minutes read", stats.seconds_reading / 60)
+            metric("Saved", stats.saved)
+            metric("Day streak", stats.streak_days)
         }
         EditorialPanel {
-            Text("Активность").font(.headline)
+            Text("Activity").font(.headline)
             Chart(stats.by_bucket) { bucket in
-                BarMark(x: .value("Период", bucket.key), y: .value("Статьи", bucket.count))
+                BarMark(x: .value("Period", bucket.key), y: .value("Articles", bucket.count))
                     .foregroundStyle(EditorialPalette.clay.gradient)
                     .accessibilityLabel(bucket.label)
                     .accessibilityValue(String(bucket.count))
@@ -460,23 +463,23 @@ private struct ReadingStatsScreen: View {
                 }
             }
             .frame(height: 180)
-            Text("Дочитано: \(stats.finished)").font(.subheadline).foregroundStyle(.secondary)
+            Text("Finished: \(stats.finished)").font(.subheadline).foregroundStyle(.secondary)
         }
         if !stats.by_feed.isEmpty {
             EditorialPanel {
-                Text("Источники").font(.headline)
+                Text("Sources").font(.headline)
                 ForEach(stats.by_feed) { item in LabeledContent(item.title, value: String(item.count)) }
             }
         }
         if !stats.topics.isEmpty {
             EditorialPanel {
-                Text("Темы").font(.headline)
+                Text("Topics").font(.headline)
                 Text(stats.topics.map(\.term).joined(separator: " · ")).foregroundStyle(.secondary)
             }
         }
     }
 
-    private func metric(_ title: String, _ value: Int) -> some View {
+    private func metric(_ title: LocalizedStringKey, _ value: Int) -> some View {
         EditorialPanel {
             Text(value.formatted()).font(.system(.title, design: .serif).bold()).monospacedDigit()
             Text(title).font(.subheadline).foregroundStyle(.secondary)
