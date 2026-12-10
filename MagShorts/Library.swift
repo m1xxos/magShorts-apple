@@ -58,7 +58,12 @@ struct Library: View {
             }
         }
         .tint(EditorialPalette.clay)
-        .sheet(item: $section, onDismiss: { Task { await loadIndex() } }) { SectionScreen(section: $0) }
+        .sheet(item: $section) { SectionScreen(section: $0) }
+        .onChange(of: section) { previous, current in
+            if current == nil, previous == .sources || previous == .discover {
+                Task { await loadIndex() }
+            }
+        }
         .onChange(of: shelf) { _, _ in path = []; compact = .detail }
         .task { await loadIndex() }
     }

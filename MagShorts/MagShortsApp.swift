@@ -134,33 +134,6 @@ struct SaveButton: View {
     }
 }
 
-struct Artwork: View {
-    @Environment(Server.self) private var server
-    let address: String?
-
-    private var imageURL: URL? {
-        guard let address, !address.isEmpty, let origin = server.origin,
-              var parts = URLComponents(url: origin.appendingPathComponent("api/images"), resolvingAgainstBaseURL: false)
-        else { return nil }
-        parts.queryItems = [URLQueryItem(name: "u", value: address)]
-        return parts.url
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                LinearGradient(colors: [EditorialPalette.clay,
-                                        Color(red: 0.22, green: 0.15, blue: 0.12)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                Image(systemName: "text.book.closed").font(.title2).foregroundStyle(.white.opacity(0.65))
-                if let url = imageURL {
-                    AsyncImage(url: url) { image in image.resizable().scaledToFill() } placeholder: { Color.clear }
-                }
-            }.frame(width: geo.size.width, height: geo.size.height).clipped()
-        }.accessibilityHidden(true)
-    }
-}
-
 struct StoryRow: View {
     let story: Story
     var body: some View {

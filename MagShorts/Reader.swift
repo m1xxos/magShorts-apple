@@ -417,8 +417,17 @@ private struct ArticleHTML: UIViewRepresentable {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    struct Document: Equatable {
+        let html: String
+        let title: String
+        let source: String?
+        let minutes: Int?
+        let origin: URL
+        let language: AppLanguage
+    }
+
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        var document = ""
+        var document: Document?
         var task: Task<Void, Never>?
         var ready = false
         var size: CGFloat = 19
@@ -432,7 +441,7 @@ private struct ArticleHTML: UIViewRepresentable {
         var onSpeechText: ((String?) -> Void)?
         var initialProgress: Double = 0
         var onProgress: ((Double) -> Void)?
-        private var appliedHighlights: [String]?
+        private var appliedHighlights: [String] = []
         private var consumedSelection: UUID?
         private var consumedSpeech: UUID?
         private var appliedJump: ReaderJump?
@@ -449,7 +458,7 @@ private struct ArticleHTML: UIViewRepresentable {
             ready = true
             appliedSize = nil
             appliedSerif = nil
-            appliedHighlights = nil
+            appliedHighlights = []
             applySettings(to: webView)
             let scroll = webView.scrollView
             let distance = scrollDistance(in: scroll)
@@ -523,20 +532,41 @@ private struct ArticleHTML: UIViewRepresentable {
             webView.callAsyncJavaScript(
                 #"""
                 if (!CSS.highlights) return;
-                const article = document.getElementById('article-text');
-                const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
-                let text = '';
-                const nodes = [];
-                while (walker.nextNode()) {
-                  const node = walker.currentNode;
-                  nodes.push({ node, start: text.length });
-                  text += node.data;
+                if (!quotes.length) {
+                  CSS.highlights.delete('magshorts');
+                  return;
                 }
-                const normalized = text.replace(/\s+/g, ' ');
-                const offsets = [];
-                for (const run of text.matchAll(/\s+|\S+/g)) {
-                  if (/\s/.test(run[0][0])) offsets.push([run.index, run.index + run[0].length - 1]);
-                  else for (let i = 0; i < run[0].length; i++) offsets.push([run.index + i, run.index + i]);
+                const article = document.getElementById('article-text');
+                if (globalThis.magShortsArticleIndex?.article !== article) {
+                  const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+                  let text = '';
+                  const nodes = [];
+                  while (walker.nextNode()) {
+                    const node = walker.currentNode;
+                    nodes.push({ node, start: text.length });
+                    text += node.data;
+                  }
+                  const gaps = [];
+                  let removed = 0;
+                  const normalized = text.replace(/\s+/g, (run, originalStart) => {
+                    if (run.length > 1) {
+                      const offset = originalStart - removed;
+                      removed += run.length - 1;
+                      gaps.push({ offset, removed });
+                    }
+                    return ' ';
+                  });
+                  globalThis.magShortsArticleIndex = { article, nodes, normalized, gaps };
+                }
+                const { nodes, normalized, gaps } = globalThis.magShortsArticleIndex;
+                function originalOffset(index, inclusiveEnd) {
+                  let lower = 0, upper = gaps.length;
+                  while (lower < upper) {
+                    const mid = Math.floor((lower + upper) / 2);
+                    if (gaps[mid].offset < index || (inclusiveEnd && gaps[mid].offset === index)) lower = mid + 1;
+                    else upper = mid;
+                  }
+                  return index + (lower > 0 ? gaps[lower - 1].removed : 0);
                 }
                 const ranges = [];
                 for (const quote of quotes) {
@@ -544,8 +574,8 @@ private struct ArticleHTML: UIViewRepresentable {
                   if (!phrase) continue;
                   const match = normalized.indexOf(phrase);
                   if (match < 0 || normalized.indexOf(phrase, match + 1) >= 0) continue;
-                  const start = offsets[match][0];
-                  const stop = offsets[match + phrase.length - 1][1];
+                  const start = originalOffset(match, false);
+                  const stop = originalOffset(match + phrase.length - 1, true);
                   const from = nodes.findLast(entry => entry.start <= start);
                   const to = nodes.findLast(entry => entry.start <= stop);
                   if (!from || !to) continue;
@@ -616,9 +646,41 @@ private struct ArticleHTML: UIViewRepresentable {
             for: 19 * (1 + CGFloat(sizeStep) / 10),
             compatibleWith: UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
         )
+        let coordinator = context.coordinator
+        coordinator.size = size
+        coordinator.serif = serif
+        coordinator.jump = jump
+        coordinator.reduceMotion = reduceMotion
+        coordinator.highlights = highlights
+        coordinator.clearSelectionRequest = clearSelectionRequest
+        coordinator.onSelectedQuote = onSelectedQuote
+        coordinator.speechRequest = speechRequest
+        coordinator.onSpeechText = onSpeechText
+        coordinator.initialProgress = initialProgress
+        coordinator.onProgress = onProgress
+        let document = Document(html: html, title: story.title, source: story.feed_title,
+                                minutes: minutes, origin: origin, language: AppLanguage.current)
+        guard coordinator.document != document else {
+            coordinator.applySettings(to: view)
+            return
+        }
+        coordinator.document = document
+        coordinator.ready = false
+        coordinator.task?.cancel()
+        let markup = renderDocument()
+        coordinator.task = Task { @MainActor in
+            for cookie in HTTPCookieStorage.shared.cookies(for: origin) ?? [] where cookie.name == "ms_session" {
+                await view.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
+            }
+            guard !Task.isCancelled else { return }
+            view.loadHTMLString(markup, baseURL: origin)
+        }
+    }
+
+    private func renderDocument() -> String {
         let byline = [story.feed_title, minutes.map { AppLanguage.text("%lld min read", $0) }]
             .compactMap { $0 }.map(escape).joined(separator: " · ")
-        let document = """
+        return """
         <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; base-uri 'none'">
         <style>
@@ -647,32 +709,6 @@ private struct ArticleHTML: UIViewRepresentable {
         <body><main><header><p class="byline">\(byline)</p><h1>\(escape(story.title))</h1></header>
         <div id="article-text">\(html)</div></main></body></html>
         """
-        let coordinator = context.coordinator
-        coordinator.size = size
-        coordinator.serif = serif
-        coordinator.jump = jump
-        coordinator.reduceMotion = reduceMotion
-        coordinator.highlights = highlights
-        coordinator.clearSelectionRequest = clearSelectionRequest
-        coordinator.onSelectedQuote = onSelectedQuote
-        coordinator.speechRequest = speechRequest
-        coordinator.onSpeechText = onSpeechText
-        coordinator.initialProgress = initialProgress
-        coordinator.onProgress = onProgress
-        guard coordinator.document != document else {
-            coordinator.applySettings(to: view)
-            return
-        }
-        coordinator.document = document
-        coordinator.ready = false
-        coordinator.task?.cancel()
-        coordinator.task = Task { @MainActor in
-            for cookie in HTTPCookieStorage.shared.cookies(for: origin) ?? [] where cookie.name == "ms_session" {
-                await view.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
-            }
-            guard !Task.isCancelled else { return }
-            view.loadHTMLString(document, baseURL: origin)
-        }
     }
 
     private var contentSizeCategory: UIContentSizeCategory {
