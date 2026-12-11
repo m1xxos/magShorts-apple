@@ -154,3 +154,6 @@
 "You can open the full article at the publisher." = "Полный текст доступен у издателя.";
 "You're all caught up" = "Все шоты просмотрены";
 "magShorts server" = "Сервер magShorts";
+"Pull to refresh" = "Потяните для обновления";
+"Release to refresh" = "Отпустите для обновления";
+"Refreshing…" = "Обновление…";

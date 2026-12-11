@@ -13,7 +13,9 @@ struct Shorts: View {
     @State private var selected: Story?
     @State private var recorded = Set<String>()
     @State private var recording = Set<String>()
-    @State private var loading = false
+    @State private var loadingRequest: UUID?
+    @State private var refreshing = false
+    @State private var pull: RefreshPull = .idle
     @State private var end = false
     @State private var issue: String?
     @State private var folders: [Folder] = []
@@ -23,6 +25,8 @@ struct Shorts: View {
     @State private var savedPulse = 0
     @State private var toastTask: Task<Void, Never>?
     @Namespace private var transition
+
+    private var loading: Bool { loadingRequest != nil }
 
     var body: some View {
         NavigationStack {
@@ -58,23 +62,58 @@ struct Shorts: View {
                         .containerRelativeFrame([.vertical, .horizontal])
                         .id(story.id)
                 }
-                if !stories.isEmpty && (end || issue != nil) {
+                if stories.isEmpty || end || issue != nil {
                     status.containerRelativeFrame([.vertical, .horizontal]).id(Int.min)
                 }
             }.scrollTargetLayout()
         }
         .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.always)
         .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
         .scrollPosition(id: $position)
+        .onScrollGeometryChange(for: RefreshPull.self) { geometry in
+            RefreshPull(distance: -geometry.contentOffset.y - geometry.contentInsets.top)
+        } action: { _, next in
+            if phase == .interacting, !refreshing { pull = next }
+        }
         .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.95) { ids in
             visibleIDs = ids
             recordVisibleStory()
         }
-        .onScrollPhaseChange { _, newPhase in
+        .onScrollPhaseChange { previous, newPhase, context in
             phase = newPhase
+            if previous == .interacting, newPhase != .interacting {
+                let geometry = context.geometry
+                let release = RefreshPull(distance: -geometry.contentOffset.y - geometry.contentInsets.top)
+                let shouldRefresh = pull == .ready || release == .ready
+                pull = .idle
+                if shouldRefresh { Task { await load(refresh: true) } }
+            }
             recordVisibleStory()
         }
-        .overlay { if stories.isEmpty { status } }
+        .overlay(alignment: .top) { refreshIndicator }
+        .accessibilityAction(named: Text("Refresh")) { Task { await load(refresh: true) } }
+    }
+
+    @ViewBuilder private var refreshIndicator: some View {
+        if refreshing || pull != .idle {
+            HStack(spacing: 8) {
+                if refreshing {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text("Refreshing…")
+                } else {
+                    Image(systemName: pull == .ready ? "arrow.up" : "arrow.down").accessibilityHidden(true)
+                    if pull == .ready { Text("Release to refresh") }
+                    else { Text("Pull to refresh") }
+                }
+            }
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(EditorialPalette.card, in: Capsule())
+            .padding(.top, 12)
+            .allowsHitTesting(false)
+        }
     }
 
     private func card(_ story: Story) -> some View {
@@ -103,10 +142,10 @@ struct Shorts: View {
             }
         }
         .clipShape(.rect(cornerRadius: 26))
+        .modifier(SwipeToSave { Task { await save(story) } })
         .matchedTransitionSource(id: story.id, in: transition)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .gesture(SaveSwipe { Task { await save(story) } })
         .accessibilityAction(named: Text("Save")) { Task { await save(story) } }
     }
 
@@ -161,7 +200,9 @@ struct Shorts: View {
             visibleIDs = []
             issue = nil
             end = false
-            loading = false
+            loadingRequest = nil
+            refreshing = false
+            pull = .idle
             deck = UUID()
         } label: {
             Text(title)
@@ -201,7 +242,7 @@ struct Shorts: View {
     }
 
     private func recordVisibleStory() {
-        guard active, selected == nil, phase == .idle, let id = visibleIDs.first,
+        guard active, selected == nil, !refreshing, phase == .idle, let id = visibleIDs.first,
               let index = stories.firstIndex(where: { $0.id == id }) else { return }
         let story = stories[index]
         let currentDeck = deck
@@ -221,47 +262,136 @@ struct Shorts: View {
         }
     }
 
-    private func load() async {
-        guard !loading else { return }
+    private func load(refresh: Bool = false) async {
+        guard active, refresh ? !refreshing : !loading else { return }
+        let requestID = UUID()
         let currentDeck = deck
         var query = ["limit": "40"]
         if let folderID { query["folder"] = String(folderID) }
-        loading = true
-        defer { if currentDeck == deck { loading = false } }
+        loadingRequest = requestID
+        refreshing = refresh
+        defer {
+            if loadingRequest == requestID {
+                loadingRequest = nil
+                refreshing = false
+            }
+        }
         do {
             let ranked: Ranked = try await server.request("shorts", query: query)
             try Task.checkCancellation()
-            guard currentDeck == deck else { return }
-            var seen = Set(stories.map(\.link))
-            var ids = Set(stories.map(\.id))
+            guard currentDeck == deck, loadingRequest == requestID else { return }
+            var seen = Set(refresh ? [] : stories.map(\.link))
+            var ids = Set(refresh ? [] : stories.map(\.id))
             let fresh = ranked.articles.filter { seen.insert($0.link).inserted && ids.insert($0.id).inserted }
             let wasEmpty = stories.isEmpty
             let atEnd = position == Int.min
-            stories += fresh
+            if refresh, !fresh.isEmpty {
+                stories = fresh
+                position = fresh.first?.id
+            } else if !refresh {
+                stories += fresh
+                if (wasEmpty || atEnd), let first = fresh.first { position = first.id }
+            }
             end = fresh.isEmpty || ranked.articles.count < 40
-            if (wasEmpty || atEnd), let first = fresh.first { position = first.id }
             issue = nil
-        } catch { if !Task.isCancelled, currentDeck == deck { issue = error.localizedDescription } }
+        } catch {
+            guard !Task.isCancelled, currentDeck == deck, loadingRequest == requestID else { return }
+            if refresh, !stories.isEmpty { server.notice = error.localizedDescription }
+            else { issue = error.localizedDescription }
+        }
+    }
+}
+
+private enum RefreshPull: Equatable {
+    case idle, pulling, ready
+
+    init(distance: CGFloat) {
+        if distance >= 58 { self = .ready }
+        else if distance >= 12 { self = .pulling }
+        else { self = .idle }
+    }
+}
+
+private struct SwipeToSave: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var distance: CGFloat = 0
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: reduceMotion ? 0 : min(distance, 172) * 0.58)
+            .background(alignment: .leading) {
+                if !reduceMotion {
+                    ZStack(alignment: .leading) {
+                        EditorialPalette.selected
+                        bookmark
+                    }
+                }
+            }
+            .overlay(alignment: .leading) {
+                if reduceMotion { bookmark }
+            }
+            .clipShape(.rect(cornerRadius: 26))
+            .contentShape(.rect(cornerRadius: 26))
+            .gesture(SaveSwipe(onChange: { distance = $0 }, onEnd: finish))
+    }
+
+    private var bookmark: some View {
+        Image(systemName: distance >= SaveSwipe.threshold ? "bookmark.fill" : "bookmark")
+            .font(.title2.weight(.semibold))
+            .foregroundStyle(.white)
+            .frame(width: 38, height: 38)
+            .background(EditorialPalette.selected, in: Circle())
+            .padding(.leading, 7)
+            .opacity(min(distance / 72, 1))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private func finish(_ shouldSave: Bool) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.76)) {
+            distance = 0
+        }
+        if shouldSave { action() }
     }
 }
 
 private struct SaveSwipe: UIGestureRecognizerRepresentable {
-    let action: () -> Void
+    static let threshold: CGFloat = 85
+    let onChange: (CGFloat) -> Void
+    let onEnd: (Bool) -> Void
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
-    func makeUIGestureRecognizer(context: Context) -> UISwipeGestureRecognizer {
-        let gesture = UISwipeGestureRecognizer()
-        gesture.direction = .right
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let gesture = UIPanGestureRecognizer()
+        gesture.maximumNumberOfTouches = 1
         gesture.delegate = context.coordinator
         return gesture
     }
 
-    func handleUIGestureRecognizerAction(_ recognizer: UISwipeGestureRecognizer, context: Context) {
-        if recognizer.state == .recognized { action() }
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let translation = recognizer.translation(in: recognizer.view)
+        switch recognizer.state {
+        case .began, .changed:
+            onChange(max(translation.x, 0))
+        case .ended:
+            let velocity = recognizer.velocity(in: recognizer.view)
+            let farEnough = translation.x >= Self.threshold || (translation.x >= 42 && velocity.x >= 650)
+            onEnd(farEnough && translation.x > abs(translation.y) * 1.4)
+        case .cancelled, .failed:
+            onEnd(false)
+        default: break
+        }
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return velocity.x > abs(velocity.y) * 1.4
+        }
+
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
             // A horizontal save can be recognized without taking over vertical paging.
