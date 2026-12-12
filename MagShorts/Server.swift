@@ -1,6 +1,27 @@
 import Foundation
 import Observation
 
+enum AppLanguage: String, CaseIterable {
+    case english = "en"
+    case russian = "ru"
+
+    static let preferenceKey = "app.language"
+
+    var title: String { self == .english ? "English" : "Русский" }
+    var locale: Locale { Locale(identifier: rawValue) }
+
+    static var current: AppLanguage {
+        UserDefaults.standard.string(forKey: preferenceKey).flatMap(AppLanguage.init(rawValue:)) ?? .english
+    }
+
+    static func text(_ key: String, _ arguments: CVarArg...) -> String {
+        let language = current
+        let bundle = Bundle.main.path(forResource: language.rawValue, ofType: "lproj").flatMap(Bundle.init(path:))
+        let value = bundle?.localizedString(forKey: key, value: key, table: nil) ?? key
+        return arguments.isEmpty ? value : String(format: value, locale: language.locale, arguments: arguments)
+    }
+}
+
 struct Story: Codable, Identifiable, Hashable {
     let id: Int
     let link: String
@@ -32,16 +53,39 @@ struct Folder: Decodable, Identifiable, Hashable {
     let name: String
     let feed_count: Int
     let preview_images: [String]?
+    let include_in_main: Int?
+    let include_in_digest: Int?
 }
 
 struct Feed: Decodable, Identifiable, Hashable {
     let id: Int
     let title: String
     let folder_id: Int?
+    let enabled: Int?
+    let failures: Int?
+    let site_url: String?
+    let url: String?
 }
 
 struct Ranked: Decodable { let articles: [Story] }
-struct BodyText: Decodable { let html: String?; let status: String }
+struct ArticleHeading: Decodable, Identifiable {
+    let id: String
+    let text: String
+    let level: Int
+}
+
+struct BodyText: Decodable {
+    let html: String?
+    let status: String
+    let headings: [ArticleHeading]?
+    let reading_minutes: Int?
+}
+struct ArticleHighlight: Codable, Identifiable {
+    let id: Int
+    let quote: String
+    let note: String?
+    let orphaned: Bool?
+}
 struct Account: Decodable { let username: String }
 struct Ack: Decodable { }
 
@@ -69,6 +113,7 @@ final class Server {
     var saved: [Story] = []
     var pending = Set<String>()
     var notice: String?
+    private var readingProgress = UserDefaults.standard.dictionary(forKey: "readingProgress") as? [String: Double] ?? [:]
     private var epoch = UUID()
     private var savedRevision = 0
     private let session = URLSession(configuration: .default, delegate: RedirectPolicy(), delegateQueue: nil)
@@ -85,7 +130,7 @@ final class Server {
                                method: String = "GET", data: Data? = nil) async throws -> T {
         guard let origin, var parts = URLComponents(url: origin.appendingPathComponent("api/" + path),
                                                     resolvingAgainstBaseURL: false) else {
-            throw ServerError(message: "Введите HTTPS-адрес сервера magShorts.")
+            throw ServerError(message: AppLanguage.text("Enter the HTTPS address of your magShorts server."))
         }
         let generation = epoch
         if !query.isEmpty { parts.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
@@ -100,10 +145,11 @@ final class Server {
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if http.statusCode == 401 {
             if path != "auth/login" { reset() }
-            throw ServerError(message: path == "auth/login" ? "Проверьте логин и пароль." : "Войдите снова.")
+            throw ServerError(message: AppLanguage.text(path == "auth/login" ? "Check your username and password." : "Sign in again."))
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw ServerError(message: "Сервер вернул ошибку \(http.statusCode).")
+            let detail = try? JSONDecoder().decode([String: String].self, from: bytes)["error"]
+            throw ServerError(message: detail ?? AppLanguage.text("The server returned error %lld.", http.statusCode))
         }
         return try JSONDecoder().decode(T.self, from: bytes)
     }
@@ -119,9 +165,10 @@ final class Server {
         } }
     }
 
-    func login(_ username: String, _ password: String) async throws {
+    func login(_ username: String, _ password: String, register: Bool = false) async throws {
         let data = try JSONEncoder().encode(["username": username, "password": password])
-        let user: Account = try await request("auth/login", method: "POST", data: data)
+        let endpoint = register ? "auth/register" : "auth/login"
+        let user: Account = try await request(endpoint, method: "POST", data: data)
         UserDefaults.standard.set(address, forKey: "server")
         account = user
     }
@@ -157,10 +204,22 @@ final class Server {
     }
 
     func toggle(_ story: Story) async {
-        guard pending.insert(story.link).inserted else { return }
+        _ = await updateSaved(story, shouldSave: !isSaved(story))
+    }
+
+    func isSaved(_ story: Story) -> Bool { saved.contains { $0.link == story.link } }
+
+    @discardableResult
+    func save(_ story: Story) async -> Bool {
+        await updateSaved(story, shouldSave: true)
+    }
+
+    private func updateSaved(_ story: Story, shouldSave: Bool) async -> Bool {
+        guard isSaved(story) != shouldSave else { return true }
+        guard pending.insert(story.link).inserted else { return false }
         defer { pending.remove(story.link) }
         do {
-            if saved.contains(where: { $0.link == story.link }) {
+            if !shouldSave {
                 let _: Ack = try await request("reading-list", query: ["link": story.link], method: "DELETE")
                 saved.removeAll { $0.link == story.link }
             } else {
@@ -169,11 +228,31 @@ final class Server {
                 saved.insert(story, at: 0)
             }
             savedRevision += 1
-        } catch { if !Task.isCancelled { notice = error.localizedDescription } }
+            return true
+        } catch {
+            if !Task.isCancelled { notice = error.localizedDescription }
+            return false
+        }
     }
 
-    func event(_ action: String, story: Story) async {
+    @discardableResult
+    func event(_ action: String, story: Story) async -> Bool {
         let body = ["action": action, "link": story.link, "title": story.title]
-        let _: Ack? = try? await request("events", method: "POST", data: JSONEncoder().encode(body))
+        let response: Ack? = try? await request("events", method: "POST", data: JSONEncoder().encode(body))
+        return response != nil
+    }
+
+    func progress(for story: Story) -> Double {
+        readingProgress[progressKey(for: story)] ?? 0
+    }
+
+    func setProgress(_ value: Double, for story: Story) {
+        guard account != nil, value.isFinite else { return }
+        readingProgress[progressKey(for: story)] = min(1, max(0, value))
+        UserDefaults.standard.set(readingProgress, forKey: "readingProgress")
+    }
+
+    private func progressKey(for story: Story) -> String {
+        [origin?.absoluteString ?? "", account?.username ?? "", story.link].joined(separator: "\n")
     }
 }

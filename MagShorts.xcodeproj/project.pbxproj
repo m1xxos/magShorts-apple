@@ -4,6 +4,53 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		857430DBB196088CC5FC22F9 /* Artwork.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Artwork.swift;
+			sourceTree = "<group>";
+		};
+		41E27EE8F8CA2A6351A88850 /* Build Artwork.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 857430DBB196088CC5FC22F9 /* Artwork.swift */;
+		};
+		8D37403BACE6E4097E93D8C1 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (8D37403BACE6E4097E93D8C2 /* ru */,);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		8D37403BACE6E4097E93D8C2 /* ru */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = ru;
+			path = ru.lproj/Localizable.strings;
+			sourceTree = "<group>";
+		};
+		8D37403BACE6E4097E93D8C3 /* Localizable.strings in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 8D37403BACE6E4097E93D8C1 /* Localizable.strings */;
+		};
+		C0C3BDE9494C480CF03C2523 /* Manage.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Manage.swift;
+			sourceTree = "<group>";
+		};
+		690E847FE61EA1CDEADE986E /* Build Manage.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = C0C3BDE9494C480CF03C2523 /* Manage.swift */;
+		};
+		79517DF863849BD08322454D /* Explore.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Explore.swift;
+			sourceTree = "<group>";
+		};
+		979DEBFB7D7770EBC27986D4 /* Build Explore.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 79517DF863849BD08322454D /* Explore.swift */;
+		};
 		452DD7801481B6DCBE203458 /* Library.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -82,12 +129,16 @@
 		0C1C6BB7DB8B7EE55E3B6E0A /* MagShorts */ = {
 			isa = PBXGroup;
 			children = (
+				79517DF863849BD08322454D /* Explore.swift */,
+				C0C3BDE9494C480CF03C2523 /* Manage.swift */,
+				857430DBB196088CC5FC22F9 /* Artwork.swift */,
 				452DD7801481B6DCBE203458 /* Library.swift */,
 				6F9EE4A54ECEE67473E15AD5 /* MagShortsApp.swift */,
 				2CC3E5BE5CEAF7E34AE367EE /* Reader.swift */,
 				5FA164CFC083283FCC909D0F /* Server.swift */,
 				3EC9FC9B6D70D2B4F20740BB /* Shorts.swift */,
 				28AAD1477D5182D66D4B03B3 /* Assets.xcassets */,
+				8D37403BACE6E4097E93D8C1 /* Localizable.strings */,
 			);
 			sourceTree = "<group>";
 			path = MagShorts;
@@ -104,6 +155,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				979DEBFB7D7770EBC27986D4 /* Build Explore.swift */,
+				690E847FE61EA1CDEADE986E /* Build Manage.swift */,
+				41E27EE8F8CA2A6351A88850 /* Build Artwork.swift */,
 				95718274D7C6A71A771B0607 /* Build Library.swift */,
 				C509579860A2E12854D35C50 /* Build MagShortsApp.swift */,
 				2B288D5E1FC1CA9BC5FB6903 /* Build Reader.swift */,
@@ -117,6 +171,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1838B1D1E605CF0C99C76362 /* Build Assets.xcassets */,
+				8D37403BACE6E4097E93D8C3 /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -175,7 +230,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = magShorts;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Подключение к вашему серверу magShorts в локальной сети.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your magShorts server on the local network.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -197,7 +252,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = magShorts;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Подключение к вашему серверу magShorts в локальной сети.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your magShorts server on the local network.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -235,7 +290,7 @@
 			attributes = { LastUpgradeCheck = 2600; };
 			buildConfigurationList = AB271FF98378FD9A7626F0E2 /* Project configs */;
 			compatibilityVersion = "Xcode 14.0";
-			developmentRegion = ru;
+			developmentRegion = en;
 			knownRegions = (ru, en, Base);
 			mainGroup = E96857C58F716104CAEAD648 /* Root */;
 			productRefGroup = FE0A091FDBFB3E9C31B7A1BD /* Products */;
