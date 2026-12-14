@@ -440,10 +440,11 @@ private struct ReadingStatsScreen: View {
 
     @ViewBuilder private func report(_ stats: ReadingStats) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-            metric("Articles opened", stats.articles_read)
-            metric("Minutes read", stats.seconds_reading / 60)
-            metric("Saved", stats.saved)
-            metric("Day streak", stats.streak_days)
+            metric("Articles opened", Text(stats.articles_read, format: .number))
+            metric("Reading time", Text(Duration.seconds(stats.seconds_reading),
+                                        format: .units(allowed: [.hours, .minutes, .seconds], width: .abbreviated)))
+            metric("Saved", Text(stats.saved, format: .number))
+            metric("Day streak", Text(stats.streak_days, format: .number))
         }
         EditorialPanel {
             Text("Activity").font(.headline)
@@ -479,9 +480,9 @@ private struct ReadingStatsScreen: View {
         }
     }
 
-    private func metric(_ title: LocalizedStringKey, _ value: Int) -> some View {
+    private func metric(_ title: LocalizedStringKey, _ value: Text) -> some View {
         EditorialPanel {
-            Text(value.formatted()).font(.system(.title, design: .serif).bold()).monospacedDigit()
+            value.font(.system(.title, design: .serif).bold()).monospacedDigit()
             Text(title).font(.subheadline).foregroundStyle(.secondary)
         }
     }

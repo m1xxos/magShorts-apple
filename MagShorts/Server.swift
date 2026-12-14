@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 enum AppLanguage: String, CaseIterable {
     case english = "en"
@@ -88,6 +89,13 @@ struct ArticleHighlight: Codable, Identifiable {
 }
 struct Account: Decodable { let username: String }
 struct Ack: Decodable { }
+
+private struct StoryEvent: Encodable {
+    let action: String
+    let link: String
+    let title: String
+    let seconds: Int?
+}
 
 struct ServerError: LocalizedError {
     let message: String
@@ -236,10 +244,29 @@ final class Server {
     }
 
     @discardableResult
-    func event(_ action: String, story: Story) async -> Bool {
-        let body = ["action": action, "link": story.link, "title": story.title]
+    func event(_ action: String, story: Story, seconds: Int? = nil) async -> Bool {
+        let body = StoryEvent(action: action, link: story.link, title: story.title, seconds: seconds)
         let response: Ack? = try? await request("events", method: "POST", data: JSONEncoder().encode(body))
         return response != nil
+    }
+
+    func recordReadingTime(_ seconds: Int, story: Story) {
+        guard account != nil else { return }
+        let generation = epoch
+        var backgroundTask = UIBackgroundTaskIdentifier.invalid
+        let finish: @MainActor @Sendable () -> Void = {
+            guard backgroundTask != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+            backgroundTask = .invalid
+        }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(
+            withName: "Record reading time", expirationHandler: finish
+        )
+        Task {
+            defer { finish() }
+            guard epoch == generation else { return }
+            await event("read", story: story, seconds: seconds)
+        }
     }
 
     func progress(for story: Story) -> Double {

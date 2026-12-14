@@ -7,6 +7,7 @@ struct Reader: View {
     @Environment(Server.self) private var server
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
     let story: Story
     var pushed = false
     @State private var content: BodyText?
@@ -28,10 +29,17 @@ struct Reader: View {
     @State private var highlightRevision = 0
     @State private var speech = ArticleSpeech()
     @State private var speechRequest: UUID?
+    @State private var articleVisible = false
+    @State private var readingSession = ReadingSession()
 
     private var original: URL? {
         guard let url = URL(string: story.link), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         return url
+    }
+
+    private var isReading: Bool {
+        articleVisible && phase == .active && !showingAppearance && !showingContents
+            && !showingHighlights && draft == nil
     }
 
     @ViewBuilder var body: some View {
@@ -56,10 +64,13 @@ struct Reader: View {
                                 onSpeechText: speech.start,
                                 initialProgress: server.progress(for: story),
                                 onProgress: { server.setProgress($0, for: story) })
+                    .ignoresSafeArea(.container, edges: speech.active || content?.status == "partial" ? [] : .bottom)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if speech.active { miniPlayer }
                     }
                     .overlay(alignment: .bottomTrailing) { selectionActions }
+                    .onAppear { articleVisible = true }
+                    .onDisappear { articleVisible = false }
                     if content?.status == "partial" { fallback }
                 } else if loading { ProgressView("Loading article…").frame(maxHeight: .infinity) }
                 else {
@@ -71,6 +82,7 @@ struct Reader: View {
                     } actions: { fallback }
                 }
             }
+            .background(EditorialPalette.paper.ignoresSafeArea(.container, edges: .bottom))
             .navigationTitle(story.feed_title ?? AppLanguage.text("Article"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -136,8 +148,18 @@ struct Reader: View {
                 _ = await log
                 await quotes
             }
-        .onDisappear { speech.stop() }
+        .onChange(of: isReading, initial: true) { _, active in updateReadingTime(active: active) }
+        .onDisappear {
+            updateReadingTime(active: false)
+            speech.stop()
+        }
         .tint(EditorialPalette.clay)
+    }
+
+    private func updateReadingTime(active: Bool) {
+        if let seconds = readingSession.update(active: active) {
+            server.recordReadingTime(seconds, story: story)
+        }
     }
 
     @ViewBuilder private var selectionActions: some View {
@@ -347,6 +369,26 @@ struct Reader: View {
             content = try await server.request(path, query: force ? ["retry": "1"] : [:], method: "POST")
             issue = nil
         } catch { issue = error.localizedDescription }
+    }
+}
+
+private struct ReadingSession {
+    private var startedAt: ContinuousClock.Instant?
+    private var elapsed: Duration = .zero
+
+    mutating func update(active: Bool, now: ContinuousClock.Instant = .now) -> Int? {
+        if active {
+            if startedAt == nil { startedAt = now }
+            return nil
+        }
+        if let startedAt {
+            elapsed += startedAt.duration(to: now)
+            self.startedAt = nil
+        }
+        let seconds = elapsed.components.seconds
+        guard seconds >= 5 else { return nil }
+        elapsed = .zero
+        return Int(min(seconds, 3_600))
     }
 }
 
@@ -632,6 +674,7 @@ private struct ArticleHTML: UIViewRepresentable {
         ))
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
+        view.scrollView.contentInsetAdjustmentBehavior = .never
         view.isOpaque = false
         view.underPageBackgroundColor = UIColor { traits in
             traits.userInterfaceStyle == .dark
@@ -681,7 +724,7 @@ private struct ArticleHTML: UIViewRepresentable {
         let byline = [story.feed_title, minutes.map { AppLanguage.text("%lld min read", $0) }]
             .compactMap { $0 }.map(escape).joined(separator: " · ")
         return """
-        <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+        <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; base-uri 'none'">
         <style>
         :root{color-scheme:light dark;--reading-size:19px;--paper:#faf9f5;--surface:#fff;
@@ -691,7 +734,8 @@ private struct ArticleHTML: UIViewRepresentable {
         @media(prefers-color-scheme:dark){:root{--paper:#1c1b19;--surface:#242320;
         --ink:#f2f0e9;--muted:#c5c0b5;--line:#433f37;--link:#eea48b}}
         *{box-sizing:border-box}
-        body{margin:0;padding:12px clamp(10px,2.7vw,32px) 48px;background:var(--paper);color:var(--ink);
+        body{margin:0;padding:12px clamp(10px,2.7vw,32px) max(48px,env(safe-area-inset-bottom));
+        background:var(--paper);color:var(--ink);
         font:var(--reading-size)/1.62 var(--reading-font);overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
         main{width:100%;max-width:clamp(640px, 36em, 880px);margin:auto;
         padding:clamp(16px,4vw,36px);background:var(--surface);border:1px solid var(--line);border-radius:24px}
