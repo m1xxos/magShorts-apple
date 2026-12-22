@@ -4,6 +4,7 @@ struct Shorts: View {
     @Environment(Server.self) private var server
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.displayScale) private var displayScale
     let active: Bool
 
     @State private var stories: [Story] = []
@@ -27,12 +28,16 @@ struct Shorts: View {
     @Namespace private var transition
 
     private var loading: Bool { loadingRequest != nil }
+    private let cardInset = CGSize(width: 10, height: 7)
+    private let loadMoreThreshold = 5
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 filters
-                feed
+                GeometryReader { geometry in
+                    feed(pageSize: geometry.size)
+                }
             }
             .background(EditorialPalette.inset)
             .toolbar(.hidden, for: .navigationBar)
@@ -54,23 +59,25 @@ struct Shorts: View {
         .onDisappear { toastTask?.cancel(); savedToast = nil }
     }
 
-    private var feed: some View {
-        ScrollView(.vertical) {
+    private func feed(pageSize: CGSize) -> some View {
+        let artworkSize = CGSize(width: pageSize.width - 2 * cardInset.width,
+                                 height: pageSize.height - 2 * cardInset.height)
+        return ScrollView(.vertical) {
             LazyVStack(spacing: 0) {
                 ForEach(stories) { story in
-                    card(story)
-                        .containerRelativeFrame([.vertical, .horizontal])
+                    card(story, artworkSize: artworkSize)
+                        .frame(width: pageSize.width, height: pageSize.height)
                         .id(story.id)
                 }
                 if stories.isEmpty || end || issue != nil {
-                    status.containerRelativeFrame([.vertical, .horizontal]).id(Int.min)
+                    status.frame(width: pageSize.width, height: pageSize.height).id(Int.min)
                 }
             }.scrollTargetLayout()
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.always)
-        .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
-        .scrollPosition(id: $position)
+        .scrollTargetBehavior(ShortsPaging(pageHeight: pageSize.height))
+        .scrollPosition(id: $position, anchor: .top)
         .onScrollGeometryChange(for: RefreshPull.self) { geometry in
             RefreshPull(distance: -geometry.contentOffset.y - geometry.contentInsets.top)
         } action: { _, next in
@@ -91,8 +98,25 @@ struct Shorts: View {
             }
             recordVisibleStory()
         }
+        .background {
+            ForEach(upcomingArtwork(size: artworkSize), id: \.self) { request in
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .task { _ = try? await ArtworkLoader.shared.image(for: request) }
+            }
+        }
         .overlay(alignment: .top) { refreshIndicator }
         .accessibilityAction(named: Text("Refresh")) { Task { await load(refresh: true) } }
+    }
+
+    private func upcomingArtwork(size: CGSize) -> [ArtworkRequest] {
+        guard active, selected == nil, !stories.isEmpty else { return [] }
+        let current = stories.firstIndex { $0.id == position } ?? (position == Int.min ? stories.count - 1 : 0)
+        let requests = stories[current..<min(current + 3, stories.count)].compactMap {
+            ArtworkRequest(address: $0.image_url, origin: server.origin, size: size, scale: displayScale)
+        }
+        var seen = Set<ArtworkRequest>()
+        return requests.filter { seen.insert($0).inserted }
     }
 
     @ViewBuilder private var refreshIndicator: some View {
@@ -116,9 +140,9 @@ struct Shorts: View {
         }
     }
 
-    private func card(_ story: Story) -> some View {
+    private func card(_ story: Story, artworkSize: CGSize) -> some View {
         ZStack(alignment: .bottomTrailing) {
-            Button { selected = story } label: { cardPreview(story) }
+            Button { selected = story } label: { cardPreview(story, artworkSize: artworkSize) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(story.title)
                 .accessibilityHint("Open article")
@@ -144,14 +168,14 @@ struct Shorts: View {
         .clipShape(.rect(cornerRadius: 26))
         .modifier(SwipeToSave { Task { await save(story) } })
         .matchedTransitionSource(id: story.id, in: transition)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, cardInset.width)
+        .padding(.vertical, cardInset.height)
         .accessibilityAction(named: Text("Save")) { Task { await save(story) } }
     }
 
-    private func cardPreview(_ story: Story) -> some View {
+    private func cardPreview(_ story: Story, artworkSize: CGSize) -> some View {
         ZStack(alignment: .bottomLeading) {
-            Artwork(address: story.image_url)
+            Artwork(address: story.image_url, requestSize: artworkSize)
             LinearGradient(colors: [.clear, .black.opacity(0.35), .black.opacity(0.94)],
                            startPoint: .top, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 10) {
@@ -254,10 +278,10 @@ struct Shorts: View {
                 recording.remove(story.link)
                 guard currentDeck == deck, active, !end,
                       let current = stories.firstIndex(where: { $0.id == visibleIDs.first }),
-                      current >= stories.count - 3 else { return }
+                      current >= stories.count - loadMoreThreshold else { return }
                 await load()
             }
-        } else if recorded.contains(story.link), index >= stories.count - 3, !end {
+        } else if recorded.contains(story.link), index >= stories.count - loadMoreThreshold, !end {
             Task { if currentDeck == deck { await load() } }
         }
     }
@@ -299,6 +323,20 @@ struct Shorts: View {
             if refresh, !stories.isEmpty { server.notice = error.localizedDescription }
             else { issue = error.localizedDescription }
         }
+    }
+}
+
+private struct ShortsPaging: ScrollTargetBehavior {
+    let pageHeight: CGFloat
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        guard pageHeight > 0 else { return }
+        let original = (context.originalTarget.rect.minY / pageHeight).rounded()
+        let proposed = (target.rect.minY / pageHeight).rounded()
+        let page = min(max(proposed, original - 1), original + 1)
+        let lastOffset = max(0, context.contentSize.height - pageHeight)
+        target.rect.origin.y = min(max(0, page * pageHeight), lastOffset)
+        target.anchor = .top
     }
 }
 

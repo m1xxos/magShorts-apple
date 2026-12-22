@@ -7,24 +7,19 @@ struct Artwork: View {
     @State private var bitmap: CGImage?
     @State private var loadedRequest: ArtworkRequest?
     let address: String?
-
-    private var imageURL: URL? {
-        guard let address, !address.isEmpty, let origin = server.origin,
-              var parts = URLComponents(url: origin.appendingPathComponent("api/images"), resolvingAgainstBaseURL: false)
-        else { return nil }
-        parts.queryItems = [URLQueryItem(name: "u", value: address)]
-        return parts.url
-    }
+    var requestSize: CGSize? = nil
 
     var body: some View {
         GeometryReader { geo in
-            let request = imageURL.flatMap { ArtworkRequest(url: $0, size: geo.size, scale: displayScale) }
+            let request = ArtworkRequest(address: address, origin: server.origin,
+                                         size: requestSize ?? geo.size, scale: displayScale)
             ZStack {
                 LinearGradient(colors: [EditorialPalette.clay,
                                         Color(red: 0.22, green: 0.15, blue: 0.12)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
-                if let request, let bitmap, loadedRequest?.url == request.url {
-                    Image(decorative: bitmap, scale: displayScale)
+                if let request, let image = ArtworkLoader.shared.cachedImage(for: request)
+                    ?? (loadedRequest?.url == request.url ? bitmap : nil) {
+                    Image(decorative: image, scale: displayScale)
                         .resizable().scaledToFill()
                 } else {
                     Image(systemName: "text.book.closed").font(.title2).foregroundStyle(.white.opacity(0.65))
@@ -50,8 +45,12 @@ struct ArtworkRequest: Hashable, Sendable {
     let width: Int
     let height: Int
 
-    init?(url: URL, size: CGSize, scale: CGFloat) {
-        guard size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite else { return nil }
+    init?(address: String?, origin: URL?, size: CGSize, scale: CGFloat) {
+        guard let address, !address.isEmpty, let origin,
+              var parts = URLComponents(url: origin.appendingPathComponent("api/images"), resolvingAgainstBaseURL: false),
+              size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite else { return nil }
+        parts.queryItems = [URLQueryItem(name: "u", value: address)]
+        guard let url = parts.url else { return nil }
         self.url = url
         width = Self.bucket(size.width * scale)
         height = Self.bucket(size.height * scale)
@@ -88,7 +87,8 @@ struct ArtworkRequest: Hashable, Sendable {
     }
 }
 
-actor ArtworkLoader {
+@MainActor
+final class ArtworkLoader {
     static let shared = ArtworkLoader()
 
     private final class Bitmap {
@@ -115,9 +115,13 @@ actor ArtworkLoader {
         session = URLSession(configuration: config)
     }
 
+    func cachedImage(for request: ArtworkRequest) -> CGImage? {
+        cache.object(forKey: request.cacheKey)?.image
+    }
+
     func image(for request: ArtworkRequest) async throws -> CGImage {
         try Task.checkCancellation()
-        if let bitmap = cache.object(forKey: request.cacheKey) { return bitmap.image }
+        if let image = cachedImage(for: request) { return image }
 
         let waiter = UUID()
         let entry: Loading
