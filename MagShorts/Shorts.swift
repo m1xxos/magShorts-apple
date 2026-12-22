@@ -66,17 +66,17 @@ struct Shorts: View {
             LazyVStack(spacing: 0) {
                 ForEach(stories) { story in
                     card(story, artworkSize: artworkSize)
-                        .frame(width: pageSize.width, height: pageSize.height)
+                        .containerRelativeFrame([.vertical, .horizontal])
                         .id(story.id)
                 }
                 if stories.isEmpty || end || issue != nil {
-                    status.frame(width: pageSize.width, height: pageSize.height).id(Int.min)
+                    status.containerRelativeFrame([.vertical, .horizontal]).id(Int.min)
                 }
             }.scrollTargetLayout()
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.always)
-        .scrollTargetBehavior(ShortsPaging(pageHeight: pageSize.height))
+        .scrollTargetBehavior(.paging)
         .scrollPosition(id: $position, anchor: .top)
         .onScrollGeometryChange(for: RefreshPull.self) { geometry in
             RefreshPull(distance: -geometry.contentOffset.y - geometry.contentInsets.top)
@@ -323,20 +323,6 @@ struct Shorts: View {
             if refresh, !stories.isEmpty { server.notice = error.localizedDescription }
             else { issue = error.localizedDescription }
         }
-    }
-}
-
-private struct ShortsPaging: ScrollTargetBehavior {
-    let pageHeight: CGFloat
-
-    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        guard pageHeight > 0 else { return }
-        let original = (context.originalTarget.rect.minY / pageHeight).rounded()
-        let proposed = (target.rect.minY / pageHeight).rounded()
-        let page = min(max(proposed, original - 1), original + 1)
-        let lastOffset = max(0, context.contentSize.height - pageHeight)
-        target.rect.origin.y = min(max(0, page * pageHeight), lastOffset)
-        target.anchor = .top
     }
 }
 
