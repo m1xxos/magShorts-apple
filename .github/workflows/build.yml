@@ -5,6 +5,12 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Hold the same slot from reading the last release through publishing the IPA.
+# A release-only lock would let overlapping builds pick the same number.
+concurrency:
+  group: magshorts-ios-${{ github.ref }}
+  queue: max
+
 permissions:
   contents: read
 
@@ -12,18 +18,44 @@ jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 30
+    outputs:
+      build_number: ${{ steps.version.outputs.build_number }}
+      previous_release: ${{ steps.version.outputs.previous_release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Select the next build number
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          previous_release=$(gh repo view "$GITHUB_REPOSITORY" --json latestRelease --jq '.latestRelease.tagName // ""')
+          previous_build=0
+          if [[ -n "$previous_release" ]]; then
+            previous_build=$(gh release download "$previous_release" --repo "$GITHUB_REPOSITORY" \
+              --pattern altstore.json --output - | jq -er '
+                .apps[] | select(.bundleIdentifier == "online.m1xxos.magshorts.reader")
+                | .versions[0].buildVersion | select(type == "string" and test("^[1-9][0-9]*$"))
+              ')
+          fi
+
+          build_number=$((previous_build + 1))
+          echo "Building magShorts ($build_number)"
+          echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
+          echo "previous_release=$previous_release" >> "$GITHUB_OUTPUT"
       - name: Build device and simulator apps
+        env:
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
         run: |
           xcodebuild -version
-          build_number=$((GITHUB_RUN_NUMBER + 1))
           for platform in 'iOS' 'iOS Simulator'; do
             xcodebuild -quiet -project MagShorts.xcodeproj -scheme MagShorts -configuration Release \
               -destination "generic/platform=$platform" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
-              CURRENT_PROJECT_VERSION="$build_number" build
+              CURRENT_PROJECT_VERSION="$BUILD_NUMBER" build
           done
       - name: Package apps
         run: |
@@ -62,9 +94,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    concurrency:
-      group: publish-ios
-      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,6 +106,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILD_NUMBER: ${{ needs.build.outputs.build_number }}
+          PREVIOUS_RELEASE: ${{ needs.build.outputs.previous_release }}
         run: |
           set -euo pipefail
 
@@ -91,11 +122,15 @@ jobs:
             echo "This build or a newer one is already published"
             exit 0
           fi
+          if [[ "$latest_tag" != "$PREVIOUS_RELEASE" ]]; then
+            echo "::error::The latest release changed while building. Rerun all jobs to pick a new build number."
+            exit 1
+          fi
 
           tag="ios-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
           python3 scripts/altstore_source.py dist/MagShorts.ipa "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$tag" > dist/altstore.json
           build_number=$(jq -er '.apps[0].versions[0].buildVersion' dist/altstore.json)
-          test "$build_number" = "$((GITHUB_RUN_NUMBER + 1))"
+          test "$build_number" = "$BUILD_NUMBER"
           gh release create "$tag" dist/MagShorts.ipa dist/altstore.json \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "magShorts $(jq -er '.apps[0].versions[0].version' dist/altstore.json) ($build_number)" \
