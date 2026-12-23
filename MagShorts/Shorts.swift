@@ -72,11 +72,18 @@ struct Shorts: View {
                 if stories.isEmpty || end || issue != nil {
                     status.containerRelativeFrame([.vertical, .horizontal]).id(Int.min)
                 }
-            }.scrollTargetLayout()
+            }
+            .scrollTargetLayout()
+            .background(alignment: .top) {
+                FastShortsDeceleration()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.always)
-        .scrollTargetBehavior(.paging)
+        .scrollTargetBehavior(ShortsPaging())
         .scrollPosition(id: $position, anchor: .top)
         .onScrollGeometryChange(for: RefreshPull.self) { geometry in
             RefreshPull(distance: -geometry.contentOffset.y - geometry.contentInsets.top)
@@ -322,6 +329,50 @@ struct Shorts: View {
             guard !Task.isCancelled, currentDeck == deck, loadingRequest == requestID else { return }
             if refresh, !stories.isEmpty { server.notice = error.localizedDescription }
             else { issue = error.localizedDescription }
+        }
+    }
+}
+
+private struct ShortsPaging: ScrollTargetBehavior {
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let height = context.containerSize.height
+        guard height > 0 else { return }
+        let start = (context.originalTarget.rect.minY / height).rounded() * height
+        let distance = target.rect.minY - start
+        let threshold = height * 0.22
+        let step: CGFloat
+        if distance >= threshold { step = height }
+        else if distance <= -threshold { step = -height }
+        else { step = 0 }
+
+        let lastOffset = max(0, context.contentSize.height - height)
+        target.rect.origin.y = min(max(0, start + step), lastOffset)
+        target.anchor = .top
+    }
+}
+
+private struct FastShortsDeceleration: UIViewRepresentable {
+    func makeUIView(context: Context) -> Marker { Marker() }
+
+    func updateUIView(_ view: Marker, context: Context) { view.applyRate() }
+
+    final class Marker: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyRate()
+        }
+
+        func applyRate() {
+            guard window != nil else { return }
+            // Configure this feed's scroll view without taking over its delegate.
+            var ancestor = superview
+            while let view = ancestor {
+                if let scrollView = view as? UIScrollView {
+                    if scrollView.decelerationRate != .fast { scrollView.decelerationRate = .fast }
+                    return
+                }
+                ancestor = view.superview
+            }
         }
     }
 }
