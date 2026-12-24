@@ -21,6 +21,7 @@ struct Shorts: View {
     @State private var issue: String?
     @State private var folders: [Folder] = []
     @State private var folderID: Int?
+    @State private var restoredFilter = false
     @State private var deck = UUID()
     @State private var savedToast: Int?
     @State private var savedPulse = 0
@@ -31,7 +32,13 @@ struct Shorts: View {
     private let cardInset = CGSize(width: 10, height: 7)
     private let loadMoreThreshold = 5
 
+    private var filterPreference: String {
+        ["shorts.folder", server.origin?.appendingPathComponent("api/shorts").absoluteString ?? "",
+         server.account?.username ?? ""].joined(separator: "\n")
+    }
+
     var body: some View {
+        let loadDeck = active && restoredFilter ? deck : nil
         NavigationStack {
             VStack(spacing: 0) {
                 filters
@@ -51,10 +58,23 @@ struct Shorts: View {
         }
         .task(id: active) {
             guard active else { return }
-            if folders.isEmpty { folders = (try? await server.request("folders")) ?? [] }
+            if !restoredFilter {
+                folderID = UserDefaults.standard.object(forKey: filterPreference) as? Int
+                restoredFilter = true
+            }
+            if folders.isEmpty, let available: [Folder] = try? await server.request("folders"),
+               !Task.isCancelled {
+                folders = available
+                if let folderID, !available.contains(where: { $0.id == folderID }) {
+                    selectFilter(nil)
+                }
+            }
             recordVisibleStory()
         }
-        .task(id: active ? deck : nil) { if active && stories.isEmpty { await load() } }
+        .task(id: loadDeck) {
+            guard loadDeck == deck, stories.isEmpty, !Task.isCancelled else { return }
+            await load()
+        }
         .sensoryFeedback(.success, trigger: savedPulse)
         .onDisappear { toastTask?.cancel(); savedToast = nil }
     }
@@ -224,17 +244,7 @@ struct Shorts: View {
     private func filter(_ title: LocalizedStringKey, id: Int?) -> some View {
         let isSelected = folderID == id
         return Button {
-            guard !isSelected else { return }
-            folderID = id
-            stories = []
-            position = nil
-            visibleIDs = []
-            issue = nil
-            end = false
-            loadingRequest = nil
-            refreshing = false
-            pull = .idle
-            deck = UUID()
+            selectFilter(id)
         } label: {
             Text(title)
                 .font(.subheadline.weight(isSelected ? .semibold : .medium))
@@ -246,6 +256,21 @@ struct Shorts: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func selectFilter(_ id: Int?) {
+        guard folderID != id else { return }
+        folderID = id
+        UserDefaults.standard.set(id, forKey: filterPreference)
+        stories = []
+        position = nil
+        visibleIDs = []
+        issue = nil
+        end = false
+        loadingRequest = nil
+        refreshing = false
+        pull = .idle
+        deck = UUID()
     }
 
     @ViewBuilder private var status: some View {
@@ -294,7 +319,7 @@ struct Shorts: View {
     }
 
     private func load(refresh: Bool = false) async {
-        guard active, refresh ? !refreshing : !loading else { return }
+        guard active, restoredFilter, refresh ? !refreshing : !loading else { return }
         let requestID = UUID()
         let currentDeck = deck
         var query = ["limit": "40"]
